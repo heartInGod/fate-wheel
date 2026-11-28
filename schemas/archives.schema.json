@@ -1,0 +1,64 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/archives/v1",
+ "title": "archives",
+ "description": "公告档案与资料档案同步结果",
+ "type": "object",
+ "required": [
+  "announcements",
+  "profiles"
+ ],
+ "properties": {
+  "archive_dir": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "profile_dir": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "announcements": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "code",
+     "status"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "new": {
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "today": {
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "profiles": {
+   "type": "array"
+  }
+ }
+}

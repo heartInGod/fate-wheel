@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/research/v1",
+ "title": "research",
+ "description": "联网检索结果（mcode exec 输出）",
+ "type": "object",
+ "required": [
+  "question",
+  "conclusion",
+  "evidence",
+  "sources"
+ ],
+ "properties": {
+  "question": {
+   "type": "string"
+  },
+  "conclusion": {
+   "type": "string",
+   "description": "200 字以内；查不到写「未检索到」"
+  },
+  "evidence": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "sources": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "required": [
+     "title",
+     "url"
+    ],
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "published": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

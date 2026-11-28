@@ -34,11 +34,27 @@ def _parse_base_date(s):
     return None
 
 
+def _fw_sqlite():
+    """config/system.json 的 ledger_source=sqlite 时，台账改由 fw.db 提供（后台 Agent 系统切换后）。默认 csv，行为不变。"""
+    if os.environ.get("FW_LEDGER_FORCE_CSV"):
+        return False
+    try:
+        import json
+        p = os.environ.get("FW_SYSTEM_CONFIG") or os.path.join(ROOT, "config", "system.json")
+        with open(p, encoding="utf-8") as f:
+            return json.load(f).get("ledger_source") == "sqlite"
+    except (OSError, ValueError):
+        return False
+
+
 def holdings(derive=True):
     """持仓清单（holdings.csv），数值列已转为数字，附带规范化代码。
 
     derive=True 时把「可用数量」按 T+1 规则推进到今天（见 datasources.ops）。
     """
+    if _fw_sqlite():
+        from fw.store import ledger
+        return ledger.holdings_rows(derive=derive)
     rows = []
     for r in _read_csv(HOLDINGS_CSV):
         if not (r.get("代码") or "").strip():
@@ -61,6 +77,9 @@ def holdings(derive=True):
 
 def account():
     """账户概况（account.csv 最后一行）。"""
+    if _fw_sqlite():
+        from fw.store import ledger
+        return ledger.account_row()
     rows = _read_csv(ACCOUNT_CSV)
     if not rows:
         return {}

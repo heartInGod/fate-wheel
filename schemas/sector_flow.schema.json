@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/sector_flow/v1",
+ "title": "sector_flow",
+ "description": "行业板块资金榜（净流入 Top / 净流出 Top）",
+ "type": "object",
+ "required": [
+  "inflow",
+  "outflow"
+ ],
+ "properties": {
+  "inflow": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "outflow": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

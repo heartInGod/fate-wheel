@@ -4,12 +4,12 @@
 生成物：
   setup/minimax/tasks.json          7 条主力定时任务的机器可读定义（cron_name / schedule / prompt_file / model）
   setup/minimax/prompts/*.txt       每条主力任务适配后的完整 prompt
-  setup/minimax/tasks_fallback.json 7 条兜底定时任务定义（绑 claude-opus-5-5，错峰触发）
+  setup/minimax/tasks_fallback.json 7 条兜底定时任务定义（绑 gpt-6-sol，错峰触发）
   setup/minimax/fallback/*.txt      每条兜底任务的 prompt
 
 兜底设计（MCode 没有任务级模型 failover，gpt-6.2-astra 503 时会话在调模型阶段就报错，
 根本读不到 prompt，所以兜底必须是一个独立的、绑别的模型的会话）：
-  - 每档主力任务配一条镜像任务，跑在 claude-opus-5-5 上，只比主力晚 2 分钟触发。
+  - 每档主力任务配一条镜像任务，跑在 gpt-6-sol 上，只比主力晚 2 分钟触发。
   - 兜底任务只做一件事：先判断这一档是否已经由主力完成。
     日志里已有本档段落          → 主力成了 → 立即结束，不写日志、不通知、不跑分析。
     会话 status 还是 `started`  → 主力还在跑 → 也立即结束（不加这一步，健康日会每档重复分析）。
@@ -38,10 +38,13 @@ SRC = os.path.join(ROOT, "setup", "crons.json")
 OUT_DIR = os.path.join(ROOT, "setup", "minimax")
 PROMPT_DIR = os.path.join(OUT_DIR, "prompts")
 FALLBACK_DIR = os.path.join(OUT_DIR, "fallback")
-WSL = "/home/fox/projects/fate-wheel"
-WIN = r"W:\home\fox\projects\fate-wheel"
-MODEL = "custom_provider:mafia/gpt-6.2-astra"  # GPT 6.2 Astra（主力）
-MODEL_FALLBACK = "custom_provider:mafia-anthropic/claude-opus-5-5"  # Claude Opus 5.5（兜底）
+# 项目路径不写死在代码里：从 crons.json 读。迁移时 setup.sh 会改写 source_project 与
+# win_project 两个字段，再重跑本脚本即可，不需要手改这里。
+CFG = json.loads(open(SRC, encoding="utf-8").read())
+WSL = CFG["source_project"]
+WIN = CFG.get("win_project") or ("W:" + WSL)
+MODEL = "custom_provider:mafia-anthropic/claude-opus-5-5"  # Claude Opus 5.5 (primary)
+MODEL_FALLBACK = "custom_provider:mafia/gpt-6-sol"  # GPT 6 Sol (fallback)
 
 # 主力 schedule 从 crons.json 读出来填进来，main() 里初始化
 SCHEDULES = {}
@@ -52,17 +55,20 @@ ENV_HEAD = """【运行环境 · 必读】
   - **文件读写**：用 read / edit / write 工具，路径一律写**相对工作目录的相对路径**，例如
     `setup/minimax/prompts/x.txt`、`data/report/20261124.md`、`cache/notify_msg.txt`。
     不要写 `{win}\\...` 这种绝对路径（工具会拒绝：UNC/映射盘路径被拦），也不要写 `/home/...`（Windows 侧不认）。
-  - **命令**：所有 `python3 main.py ...`、`date` 等一律通过 WSL 执行：
-      wsl.exe -e bash -lc 'cd {wsl} && <命令>'
-    例：wsl.exe -e bash -lc 'cd {wsl} && python3 main.py signals'
+  - **命令**：所有 `python3 main.py ...` 一律用包装命令 `fw`（已含项目路径与 PATH，参数原样透传）：
+      fw signals
+      fw fetch snapshot mode=intraday
+      fw notify --file cache/notify_msg.txt
+    不要手拼 `wsl.exe ... python3 main.py ...`，也不要在 Windows 侧直接运行 python。
+    其他 shell 命令（如取日期）仍走 WSL：
+      wsl.exe -e bash -lc 'date +%Y%m%d'
     wsl.exe 会先打印几行 "Failed to translate ..." 路径警告，是噪音，不影响结果与退出码。
-    不要在 Windows 侧直接运行 python。
   - 日期以 WSL 的 `date +%Y%m%d` 为准（Asia/Shanghai）。
   - 联网搜索用 web_search 工具（freshness=day/week）。
   - 运行时间长的命令（如 calibrate、core review、snapshot）若被转入后台，用 task_output 等它跑完再继续。
-  - 通知统一用 `python3 main.py notify`，渠道在 config/notify.json，当前是 **feishu（飞书机器人私聊）**。
-    PowerShell → wsl → bash 多层引号容易吃掉消息里的引号：正文先用 write 工具写到 `cache/notify_msg.txt`，
-    再运行 wsl.exe -e bash -lc 'cd {wsl} && python3 main.py notify --file cache/notify_msg.txt'。
+  - 通知统一用 `fw notify`，渠道在 config/notify.json，当前是 **feishu（飞书机器人私聊）**。
+    正文先用 write 工具写到 `cache/notify_msg.txt`，再 `fw notify --file cache/notify_msg.txt`：
+    直接传 --text 时引号和 $ 容易被 PowerShell 层吃掉，用文件最稳。
     发送失败不要反复重试，在当天日志注明「通知未发送（原因）」，任务其余部分照常完成。不要自己拼 lark-cli 命令。
   - **通知只发总结正文，不要发文件**：不要把 data/report/*.md 等报告文件作为附件/文件发出（飞书、微信都一样），
     也不要用 lark-cli 的 --file。报告照常写进项目文件，手机上只看正文里的结论、数字和操作建议。
@@ -106,17 +112,19 @@ TASKS = [
         "fb_check": "本档段落标题固定为 `## 09:45 盘中分析`。日志里存在该标题即为已完成。",
         "fb_slot": "09:45 盘中分析",
     },
+    # 2026-11-27 起盘中由每 10 分钟改为每 15 分钟（与 signals_engine / collect_snapshot / catchup 的
+    # SLOT_SWITCH_DAY 一致）。src 键名沿用旧的「10分钟」字样，只是 crons.json 里的内部索引，不出现在 MCode 任务名里。
     {
         "src": "盘中10分钟持仓分析（10/13/14点整段）",
         "file": "intraday_10_13_14.txt",
-        "name": "【fate-wheel】盘中分析 10/13/14 点每 10 分钟",
+        "name": "【fate-wheel】盘中分析 10/13/14 点每 15 分钟",
         "fb_name": "【fate-wheel·兜底】盘中 10/13/14 点（错峰 2 分钟）",
-        "fb_schedule": "2,12,22,32,42,52 10,13,14 * * 1-5",
-        "fb_check": "主力是 10 分钟一档（0,10,20,30,40,50 分）。先跑\n"
+        "fb_schedule": "2,17,32,47 10,13,14 * * 1-5",
+        "fb_check": "主力是 15 分钟一档（0,15,30,45 分）。先跑\n"
                     "     wsl.exe -e bash -lc 'date -d -2min +%H:%M'\n"
-                    "   把结果再**向下取整到 10 分钟**，得到的 `HH:MM` 就是本档主力时点，"
+                    "   把结果再**向下取整到 15 分钟（:00/:15/:30/:45）**，得到的 `HH:MM` 就是本档主力时点，"
                     "本档段落标题是 `## HH:MM 盘中分析`。例：现在 10:02 → 算得 10:00 → 搜 `## 10:00 盘中分析`；"
-                    "现在 13:42 → 算得 13:40 → 搜 `## 13:40 盘中分析`。",
+                    "现在 13:47 → 算得 13:45 → 搜 `## 13:45 盘中分析`。",
         "fb_slot": "本次盘中",
     },
     {
@@ -124,11 +132,11 @@ TASKS = [
         "file": "intraday_11.txt",
         "name": "【fate-wheel】盘中分析 11:00-11:30",
         "fb_name": "【fate-wheel·兜底】盘中 11:00-11:30（错峰 2 分钟）",
-        "fb_schedule": "2,12,22,32 11 * * 1-5",
-        "fb_check": "主力是 11:00/11:10/11:20/11:30 四档。先跑\n"
+        "fb_schedule": "2,17,32 11 * * 1-5",
+        "fb_check": "主力是 11:00/11:15/11:30 三档。先跑\n"
                     "     wsl.exe -e bash -lc 'date -d -2min +%H:%M'\n"
-                    "   把结果再**向下取整到 10 分钟**，得到的 `HH:MM` 就是本档主力时点，"
-                    "本档段落标题是 `## HH:MM 盘中分析`。例：现在 11:12 → 算得 11:10 → 搜 `## 11:10 盘中分析`；"
+                    "   把结果再**向下取整到 15 分钟（:00/:15/:30）**，得到的 `HH:MM` 就是本档主力时点，"
+                    "本档段落标题是 `## HH:MM 盘中分析`。例：现在 11:17 → 算得 11:15 → 搜 `## 11:15 盘中分析`；"
                     "现在 11:32 → 算得 11:30 → 搜 `## 11:30 盘中分析`。",
         "fb_slot": "本次盘中",
     },
@@ -164,7 +172,7 @@ TASKS = [
 
 # 兜底 prompt 正文模板。占位符见 fallback_prompt()。
 FB_BODY = """【兜底任务 · 必读】
-你是「{primary}」的兜底副本，你自己跑在 Claude Opus 5.5 上。
+你是「{primary}」的兜底副本，你自己跑在 GPT 6 Sol 上。
 主力任务绑的模型是 {model_primary}，它一旦请求失败就整档作废——
 失败时会话在调用模型阶段就报错退出，日志、通知、报告一个都不会写。
 所以你的职责只有一句话：**主力没做成，你立刻接手；主力做成了或还在做，你马上走人。**
@@ -172,8 +180,8 @@ FB_BODY = """【兜底任务 · 必读】
 （主力周期 `{src_schedule}`，本兜底周期 `{fb_schedule}`，只比主力晚 2 分钟触发。）
 
 【第一步：先判断，不要一上来就干活】
-1. 取今天的日期（只跑这一条 shell；**不要加内层引号**，多层 shell 会把引号吃掉）：
-     wsl.exe -e bash -lc 'cd {wsl} && date +%Y%m%d'
+1. 取今天的日期（只跑这一条 shell）：
+     wsl.exe -e bash -lc 'date +%Y%m%d'
    结果记作 YYYYMMDD。
 2. 本档要检查的段落标题：
    {check}
@@ -182,7 +190,7 @@ FB_BODY = """【兜底任务 · 必读】
    - **搜到了** → 主力这一档已经写成 → 立即结束：不写日志、不发通知、不跑任何分析。
    - 文件不存在 / 搜不到 → 继续第 4 步。
 4. 确认主力这一档是「死了」还是「还在跑」——**这步别省**，
-   省了会在 Astra 健康的日子里把每一档都重复分析一遍：
+   省了会在 Opus 5.5 健康的日子里把每一档都重复分析一遍：
    用 mavis 工具跑 `mavis session list`，找 purpose 为 `{purpose}`、
    createdAt 落在本档时点前后 90 秒内的那个会话。
    - status 是 `error` → 主力失败 → 进入第二步补跑。
@@ -197,10 +205,43 @@ FB_BODY = """【兜底任务 · 必读】
   - 写日志前再 grep 一次；如果本档段落已经出现（主力刚好写完了），立刻停手，不要重复追加。
   - 通知：**没有新信号就不发**，跟主力一样，不要为了「告知兜底已接管」单独发一条。
     如果本档确实产生了需要发给张小凡的新信号，正文第一行加一句：
-    `【兜底】主力 gpt-6.2-astra 未完成「{slot}」这一档，本次由 Opus 5.5 补跑。`
+    `【兜底】主力 Opus 5.5 未完成「{slot}」这一档，本次由 GPT 6 Sol 补跑。`
 
 【结束条件】补跑完成、或判定主力已成功/仍在跑，本次任务即结束。
 不要顺手补别的历史时段，不要做与这一档无关的任何事。"""
+
+
+# 每日收尾清理：独立于 16:00 评估第 5b 步的第二道归档。
+# 评估 5b 归档不了它自己、收不到 16:00 之后才产生的会话（评估兜底、周五周报），
+# 评估整档失败或周末不跑评估时当天会话也不会被清。18:00 这条统一兜底。
+CLEANUP = {
+    "file": "cleanup_1800.txt",
+    "name": "【fate-wheel】每日会话清理 18:00",
+    "schedule": "0 18 * * *",
+    "model": MODEL_FALLBACK,  # 纯工具调用的轻任务，直接用稳定的 Opus，不再配兜底
+}
+
+CLEANUP_BODY = """【每日会话清理 · 18:00】
+今天的复盘分析（16:00 收盘建议评估，周五还有 17:00 长线仓周报）此时都应已结束。
+你的唯一任务：把本项目今天及以前遗留的定时任务分析会话全部归档。不跑任何分析、不写报告。
+
+1. 用 mavis 工具 `session get`（session_id="me"）拿到当前会话 ID，后面排除它。
+2. 用 `session list`（agent_name="me", archive_filter="Unarchived", limit=100；返回 nextCursor 就继续翻页）
+   列出全部未归档会话，筛选同时满足下列条件的：
+   - purpose 以 `cron:` 开头（定时任务创建的会话，含名字带「·兜底」的兜底会话、
+     盘前分析、盘中分析各档、收盘分析、收盘建议评估、长线仓周报）；
+   - workspaceDir 为 {win}（或 {wsl}）；
+   - 不是当前会话；
+   - status 不是 `started` / `running`（仍在跑的不动，明天 18:00 再收）。
+   status 为 `error`（如模型 503 失败的主力会话）和 `idle` 的都要归档。
+   没有 cron purpose 的会话（张小凡手动开的）一律不动；其他项目的会话一律不动。
+3. 对每个命中的会话调用 `session update`（**只传** session_id 和 archived=true，不要带 source 参数），
+   只归档不删除；单个失败记下原因，继续处理其余，不要反复重试。
+4. 取日期：wsl.exe -e bash -lc 'cd {wsl} && date +%Y%m%d'，记作 YYYYMMDD。
+   若 `data/report/YYYYMMDD.md` 存在，在文件末尾追加一行（只追加，不改已有内容）：
+   `- 18:00 会话清理：已归档 N 个（失败 M 个：原因）`，没有可归档的写 `0 个`。
+   文件不存在（休市日没有日志）就不写，也不要创建它。
+5. 不发通知。完成即结束。""".format(win=WIN, wsl=WSL)
 
 
 def fallback_prompt(t, fb_schedule):
@@ -271,6 +312,24 @@ def main():
                 "兜底判断规则和任务正文。"
             ).format(pf="setup/minimax/fallback/" + fb_fn),
         })
+
+    # 每日 18:00 会话清理（不来自 crons.json，正文在 CLEANUP_BODY）
+    with open(os.path.join(PROMPT_DIR, CLEANUP["file"]), "w", encoding="utf-8", newline="\n") as f:
+        f.write(ENV_HEAD + CLEANUP_BODY + "\n")
+    out.append({
+        "cron_name": CLEANUP["name"],
+        "source_cron_name": None,
+        "schedule": CLEANUP["schedule"],
+        "timezone": "Asia/Shanghai",
+        "session": {"mode": "new"},
+        "model": CLEANUP["model"],
+        "project": WIN,
+        "prompt_file": "prompts/" + CLEANUP["file"],
+        "prompt": (
+            "请先用 read 工具完整读取 `{pf}`（相对工作目录的路径），"
+            "然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
+        ).format(pf="setup/minimax/prompts/" + CLEANUP["file"]),
+    })
 
     meta = {
         "_说明": "MiniMax Code 定时任务定义，由 setup/minimax/_generate.py 从 setup/crons.json 派生。"

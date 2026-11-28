@@ -2,7 +2,7 @@
   "_说明": "MiniMax Code 定时任务定义，由 setup/minimax/_generate.py 从 setup/crons.json 派生。MCode 里每条任务的 prompt 只是读取 prompts/ 下对应文件并执行。",
   "wsl_project": "/home/fox/projects/fate-wheel",
   "win_project": "W:\\home\\fox\\projects\\fate-wheel",
-  "task_count": 7,
+  "task_count": 8,
   "tasks": [
     {
       "cron_name": "【fate-wheel】盘前分析 09:00",
@@ -12,7 +12,7 @@
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/premarket_0900.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/premarket_0900.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
@@ -25,20 +25,20 @@
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/intraday_0945.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/intraday_0945.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
     },
     {
-      "cron_name": "【fate-wheel】盘中分析 10/13/14 点每 10 分钟",
+      "cron_name": "【fate-wheel】盘中分析 10/13/14 点每 15 分钟",
       "source_cron_name": "盘中10分钟持仓分析（10/13/14点整段）",
-      "schedule": "0,10,20,30,40,50 10,13,14 * * 1-5",
+      "schedule": "0,15,30,45 10,13,14 * * 1-5",
       "timezone": "Asia/Shanghai",
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/intraday_10_13_14.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/intraday_10_13_14.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
@@ -46,12 +46,12 @@
     {
       "cron_name": "【fate-wheel】盘中分析 11:00-11:30",
       "source_cron_name": "盘中10分钟持仓分析（11:00-11:30）",
-      "schedule": "0,10,20,30 11 * * 1-5",
+      "schedule": "0,15,30 11 * * 1-5",
       "timezone": "Asia/Shanghai",
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/intraday_11.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/intraday_11.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
@@ -64,7 +64,7 @@
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/close_1500.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/close_1500.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
@@ -77,7 +77,7 @@
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/evaluate_1600.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/evaluate_1600.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
@@ -90,10 +90,23 @@
       "session": {
         "mode": "new"
       },
-      "model": "custom_provider:mafia/gpt-6.2-astra",
+      "model": "custom_provider:mafia-anthropic/claude-opus-5-5",
       "project": "W:\\home\\fox\\projects\\fate-wheel",
       "prompt_file": "prompts/weekly_fri_1700.txt",
       "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/weekly_fri_1700.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
+    },
+    {
+      "cron_name": "【fate-wheel】每日会话清理 18:00",
+      "source_cron_name": null,
+      "schedule": "0 18 * * *",
+      "timezone": "Asia/Shanghai",
+      "session": {
+        "mode": "new"
+      },
+      "model": "custom_provider:mafia/gpt-6-sol",
+      "project": "W:\\home\\fox\\projects\\fate-wheel",
+      "prompt_file": "prompts/cleanup_1800.txt",
+      "prompt": "请先用 read 工具完整读取 `setup/minimax/prompts/cleanup_1800.txt`（相对工作目录的路径），然后严格逐条执行其中全部指令，不得省略。该文件已包含运行环境说明和任务正文。"
     }
   ]
 }

@@ -46,12 +46,25 @@ SNAP_LIVE = os.path.join(ROOT, "cache", "snapshot_intraday.json")
 SNAP_PRE = os.path.join(ROOT, "cache", "snapshot_premarket.json")
 SNAP_DIR = os.path.join(ROOT, "cache", "snapshots")
 
-SLOT_LIST = [
+SLOT_LIST_10 = [
     "09:30", "09:40", "09:50", "10:00", "10:10", "10:20", "10:30", "10:40", "10:50",
     "11:00", "11:10", "11:20", "11:30",
     "13:00", "13:10", "13:20", "13:30", "13:40", "13:50", "14:00", "14:10", "14:20", "14:30", "14:40", "14:50",
     "15:00",
 ]
+# 2026-11-27 起盘中由每 10 分钟改为每 15 分钟；此前日期仍按旧表识别时点、找上一时点快照（回放历史不受影响）。
+SLOT_SWITCH_DAY = "20261127"
+SLOT_LIST = [
+    "09:45", "10:00", "10:15", "10:30", "10:45",
+    "11:00", "11:15", "11:30",
+    "13:00", "13:15", "13:30", "13:45", "14:00", "14:15", "14:30", "14:45",
+    "15:00",
+]
+
+
+def slots_for(day):
+    """该日期生效的时点表。"""
+    return SLOT_LIST if (day or "") >= SLOT_SWITCH_DAY else SLOT_LIST_10
 
 
 # ----------------------------------------------------------------- 工具
@@ -97,8 +110,9 @@ def slot_of(snap):
     if not m:
         return datetime.datetime.now().strftime("%H:%M")
     cur = int(m.group(1)) * 60 + int(m.group(2))
-    best = SLOT_LIST[0]
-    for s in SLOT_LIST:  # 取不晚于当前时间的最后一个时点
+    slots = slots_for(day_of(snap))
+    best = slots[0]
+    for s in slots:  # 取不晚于当前时间的最后一个时点
         h, mm = map(int, s.split(":"))
         if h * 60 + mm <= cur + 2:  # 允许任务提前 2 分钟触发
             best = s
@@ -114,11 +128,12 @@ def day_of(snap):
 
 
 def prev_snapshot(day, slot):
-    """上一个时点的归档快照（用于和上一时点相比的变化，盘中间隔 10 分钟）。"""
-    if slot not in SLOT_LIST:
+    """上一个时点的归档快照（用于和上一时点相比的变化，盘中间隔 15 分钟；2026-11-27 前 10 分钟）。"""
+    slots = slots_for(day)
+    if slot not in slots:
         return None
-    i = SLOT_LIST.index(slot)
-    for s in reversed(SLOT_LIST[:i]):
+    i = slots.index(slot)
+    for s in reversed(slots[:i]):
         p = os.path.join(SNAP_DIR, f"{day}_{s.replace(':', '')}.json")
         if os.path.exists(p):
             try:

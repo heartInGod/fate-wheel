@@ -1,0 +1,13 @@
+{
+  "_comment": "fate-wheel 后台 Agent 系统配置（docs/refactor/agent_system_design.md）。mode=shadow 时不发通知、业务日志写 data/shadow/；切换时改为 live 并把 ledger_source 改为 sqlite。",
+  "mode": "shadow",
+  "ledger_source": "csv",
+  "shadow_dir": "data/shadow",
+  "daily_dir": "data/daily",
+  "db_path": "data/fw.db",
+  "backup_keep_days": 30,
+  "prefect_api": "http://127.0.0.1:4200/api",
+  "deadlines": {"premarket": "10:00", "intraday_grace_min": 5, "close": "06:00+1", "weekly": "06:00+1", "maintenance": "23:59"},
+  "decide_not_before": "08:45",
+  "research": {"enabled": true, "max_questions": 5, "mcode_bin": "~/.minimax-code/bin/mcode", "timeout": "5m", "max_steps": 12, "run_as_user": ""}
+}

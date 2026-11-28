@@ -3,12 +3,12 @@
 
 背景
 ----
-定时任务调度器（WorkBuddy automation 等）跑在 GUI 进程里，机器睡眠（合盖）期间
-到点的任务会被**静默跳过且不补跑**。如果只在错过之后补写文字，行情数据已经随内存快照一起丢了，
-补出来的结论会失真。
+agent 定时任务跑在 GUI 进程里，机器睡眠（合盖）期间到点的任务会被**静默跳过且不补跑**。
+如果只在错过之后补写文字，行情数据已经随内存快照一起丢了，补出来的结论会失真。
 
-本脚本由系统 launchd 独立于 GUI 定时调用，在每个计划时点把 snapshot 结果按时间戳
-归档到 cache/snapshots/，这样错过时段后仍有当时的数据可用。
+本脚本由系统调度（Windows 任务计划程序 → fw sched run snapshot，见 setup/scheduler/jobs.json）
+独立于 agent 调用，在每个计划时点前 2 分钟把 snapshot 结果按时间戳归档到 cache/snapshots/，
+这样错过时段后仍有当时的数据可用，引擎「与上一时点相比」类规则也有基准。
 
 用法：
   python3 main.py snapshot            # 按当前时刻判断该采哪一类
@@ -28,7 +28,7 @@ FETCH = os.path.join(ROOT, "main.py")
 
 # 计划时点：(HH:MM, mode)。与 crons.json / intraday_rules.md 保持一致。
 # 2026-11-19 调整：9 点只保留 09:45 一次（原 09:30/09:40/09:50 取消）；15:00 收盘保留。
-SLOTS = [
+SLOTS_10 = [
     ("09:00", "premarket"),
     ("09:45", "intraday"),
     ("10:00", "intraday"), ("10:10", "intraday"), ("10:20", "intraday"), ("10:30", "intraday"), ("10:40", "intraday"), ("10:50", "intraday"),
@@ -38,14 +38,32 @@ SLOTS = [
     ("15:00", "intraday"),
 ]
 
+# 2026-11-27 起盘中由每 10 分钟改为每 15 分钟（9:45 之后 10:00 起每 15 分钟一档，含 15:00）。
+# 此前的日期仍按旧表（SLOTS_10），补采 / 补跑历史日期不受影响。
+SLOT_SWITCH_DAY = "20261127"
+SLOTS = [
+    ("09:00", "premarket"),
+    ("09:45", "intraday"),
+    ("10:00", "intraday"), ("10:15", "intraday"), ("10:30", "intraday"), ("10:45", "intraday"),
+    ("11:00", "intraday"), ("11:15", "intraday"), ("11:30", "intraday"),
+    ("13:00", "intraday"), ("13:15", "intraday"), ("13:30", "intraday"), ("13:45", "intraday"),
+    ("14:00", "intraday"), ("14:15", "intraday"), ("14:30", "intraday"), ("14:45", "intraday"),
+    ("15:00", "intraday"),
+]
 
-def match_slot(cur):
-    """cur 为当天分钟数，返回 (距离, 时点, mode) 或 None。"""
+
+def slots_for(day):
+    """该日期生效的时点表。"""
+    return SLOTS if (day or "") >= SLOT_SWITCH_DAY else SLOTS_10
+
+
+def match_slot(cur, day=None):
+    """cur 为当天分钟数，返回 (距离, 时点, mode) 或 None。day 缺省为今天。"""
     best = None
-    for s, m in SLOTS:
+    for s, m in slots_for(day or datetime.date.today().strftime("%Y%m%d")):
         hh, mm = s.split(":")
         diff = (int(hh) * 60 + int(mm)) - cur      # >0 表示时点还没到
-        if -30 <= diff <= 2:                         # 时点临近才认（通常间隔 10 分钟，9:45 与 10:00 间隔 15 分钟）
+        if -30 <= diff <= 2:                         # 时点临近才认（2026-11-27 起间隔 15 分钟，此前 10 分钟）
             key = (0 if diff >= 0 else 1, abs(diff))  # 即将到来的优先
             if best is None or key < best[0]:
                 best = (key, s, m)
@@ -77,9 +95,9 @@ def collect(slot=None, mode=None, day=None, force=False):
     day = day or now.strftime("%Y%m%d")
 
     if slot is None:
-        # 就近匹配：launchd 在每个时点前 1 分钟触发（如 11:19 采 11:20），
+        # 就近匹配：系统调度在每个时点前 2 分钟触发（如 11:18 采 11:20），
         # 所以优先匹配 2 分钟内即将到来的时点；否则取 30 分钟内刚过去的时点（唤醒晚了）。
-        best = match_slot(now.hour * 60 + now.minute)
+        best = match_slot(now.hour * 60 + now.minute, day)
         if best is None:
             print(f"[{now:%H:%M:%S}] 不在任何采集窗口内，跳过")
             return None
@@ -128,7 +146,7 @@ def collect_all(day=None):
     day = day or now.strftime("%Y%m%d")
     cur = now.hour * 60 + now.minute
     done = 0
-    for s, m in SLOTS:
+    for s, m in slots_for(day):
         hh, mm = s.split(":")
         if int(hh) * 60 + int(mm) > cur:
             continue

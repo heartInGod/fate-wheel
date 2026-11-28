@@ -1,0 +1,15 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/thesis_state/v1",
+ "title": "thesis_state",
+ "description": "定位前提时效：待核实/存疑/失效",
+ "type": "object",
+ "required": [
+  "items"
+ ],
+ "properties": {
+  "items": {
+   "type": "object"
+  }
+ }
+}

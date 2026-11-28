@@ -160,7 +160,7 @@ python3 main.py test                                   # 引擎/记录/评估/EV
 
 ## 自选股（社保优选 30 只）
 
-和持仓同频（盘中每 10 分钟）判断，**只出买点信号**，不做做T、减仓或异动提醒。名单来源和筛选依据见 `data/research/社保优选30_2026Q3.{md,csv}`。
+和持仓同频（盘中每 15 分钟）判断，**只出买点信号**，不做做T、减仓或异动提醒。名单来源和筛选依据见 `data/research/社保优选30_2026Q3.{md,csv}`。
 
 | 文件 / 字段 | 作用 |
 |---|---|
@@ -234,35 +234,45 @@ python3 main.py test                                   # 引擎/记录/评估/EV
 交叉验证用「成交额分位」与「主力资金 20 日累计」同向确认：两者共振低位/净流出 = 存量资金不足；共振高位/净流入 = 增量入场。风险判断以宽度（上涨家数占比、涨跌停比）为核心，成交额与主力资金为交叉验证——**宽度修复前指数微涨不算市场转健康**。
 | 2026-11-02（小盘反弹） | 约 0.95（中小盘 2.25） | +4.0%，近 5 日累计 +11%（中证500/1000ETF +15%~+25%） |
 
-## 休眠兜底（定时采集 + 错过时段补跑）
+## 系统调度（确定性作业）+ 错过时段补跑
 
-定时任务现在由 **WorkBuddy 的原生 automation** 调度（原 MiniMax Code 已停用）。WorkBuddy 调度器同样跑在 GUI 进程里，机器睡眠时：
+调度分两层：**判断类任务**（盘前/盘中/收盘/评估/周报，要大模型）仍是 agent 定时任务（`setup/crons.json` → `setup/minimax/`）；**确定性作业**（抓快照、evaluate、calibrate、dashboard、补漏）交给操作系统——Windows 任务计划程序，与用哪个 agent 产品无关。定义在 `setup/scheduler/jobs.json`（唯一真源），`setup/scheduler/install.ps1` 注册到任务计划程序的 `\fate-wheel\` 文件夹（`setup.sh` 会自动调用，改完 jobs.json 重跑即更新）。
 
-- `pmset` 的 `sleep 0` 挡不住**合盖睡眠**——没有外接显示器时合盖必然进入硬件深睡，软件层面无法阻止。
-- GUI 调度器在应用启动时重算下次运行时间，把已错过的触发点直接跳过、不补跑。
+| 系统作业 | 时间（工作日） | 命令 | 作用 |
+|---|---|---|---|
+| premarket-snapshot | 08:45 | `fw sched run premarket` | 盘前快照（含档案/公告刷新），归档为 09:00 时点 |
+| snapshot-0945 | 09:43 | `fw sched run snapshot` | 09:45 时点快照 |
+| snapshot-am | 09:58 起每 15 分钟至 11:28 | 同上 | 10:00–11:30 时点快照，归档 `cache/snapshots/{yyyyMMdd}_{HHMM}.json` |
+| snapshot-pm | 12:58 起每 15 分钟至 14:58 | 同上 | 13:00–15:00 时点快照 |
+| close | 15:50 | `fw sched run close` | evaluate --quiet → calibrate → dashboard |
+| catchup | 16:40 | `fw sched run catchup` | 补写漏跑时段、补跑缺失的评估/校准。**必须在所有档位与兜底结束后**：它补写的 `## HH:MM …（补跑）` 标题会让兜底 agent 误判主力已完成 |
 
-因此装两个 launchd agent 兜底（`./setup/setup_sleep_guard.sh install`）：
+agent 一侧不再自己抓数/重算，而是调用 `ensure`：
 
-| Agent | 频率 | 作用 |
-|---|---|---|
-| `com.fatewheel.collect` | 每个分析时点前 1 分钟 | 跑 `collect_snapshot.py`，把行情快照按时间戳归档到 `cache/snapshots/{yyyyMMdd}_{HHMM}.json`。**这一步保证错过时段后数据还在**——否则补跑时内存里的快照已经没了 |
-| `com.fatewheel.catchup` | 每 10 分钟 + 每次唤醒 | 跑 `catchup.py`，比对当天日志里已有的 `## HH:MM` 段落与计划时点表，把缺失的时段补写进日志。时点过后 7 分钟内不判缺失（cron 可能还在跑），避免和正式段落重复 |
+- `fw sched ensure intraday|premarket`：5 分钟（盘前 30 分钟）内的快照存在就直接输出，否则当场抓取；输出与 `fetch snapshot` 完全一致。抓数全程持同一把锁，系统采集在跑就等它，主力与兜底 agent 也不会再并发抓同一份快照。
+- `fw sched ensure close`：15:50 的结果仍有效（之后没有新信号记录）就直接输出，否则当场补跑（calibrate 当天已成功则不重跑；calibrate 本身也防同日叠加限幅）。
+
+运行细节：
+
+- 每个任务执行 `conhost.exe --headless wsl.exe -e ~/.local/bin/fw sched run <作业>`，不弹窗；`Interactive` 登录类型（用户登录时运行），`WakeToRun` 唤醒睡眠机器、`StartWhenAvailable` 错过后补跑一次、`IgnoreNew` 不叠跑。
+- **conhost --headless 会吞掉退出码**，任务计划程序里的「上次运行结果」恒为 0，不可信。成败看 `fw sched status`（`cache/sched/yyyyMMdd.json`）、每个作业的完整输出 `cache/sched/yyyyMMdd_<作业>.txt`、流水 `logs/YYYY-MM-DD/sched.log`。
+- 不在采集窗口时触发（如手动运行）会记一条「跳过（不是故障）」，返回 0。
+- 系统快照的节奏必须和盘中时点表一致（2026-11-27 起 15 分钟一档，见 `collect_snapshot.SLOT_SWITCH_DAY`）。改盘中频率时，`setup/scheduler/jobs.json` 的 `every_min` 要一起改，再重跑 install.ps1；`test_sched.py` 会校验两者对齐。
 
 补跑的两个原则：
 
 1. **有快照才写行情结论**，没有快照就如实写「数据缺失」，绝不编造。
 2. **补跑只记录数据，不发通知**——避免用过期数据做投资提醒。
 
-另有一层定时唤醒（`./setup/setup_sleep_guard.sh wake`，需要 sudo），在每个分析时点前 2 分钟尝试唤醒机器。`pmset repeat` 只能设一对重复事件，所以拆成两层：`repeat` 负责工作日 07:58 唤醒，长期有效；其余时点用 `pmset schedule` 登记一次性唤醒（owner=fatewheel），覆盖未来 30 天，到期要重跑 `wake` 续期，`status` 里能看到最后一个唤醒点。合盖深睡时唤醒可能失效，属于尽力而为；真正的兜底是上面的 catchup。
-
 手动使用：
 
 ```bash
-python3 main.py snapshot --slot 09:40 --mode intraday   # 补采某个时点
-python3 main.py snapshot --all                           # 补采当天所有已过时点
-python3 main.py catchup --dry-run                                # 只看缺哪些
-python3 main.py catchup                                          # 补写
-./setup/setup_sleep_guard.sh status                               # 查看 agent / 唤醒 / 快照状态
+fw sched status                                   # 今天各系统作业的结果
+fw sched jobs                                     # 系统调度定义
+python3 main.py snapshot --slot 09:45 --mode intraday   # 手动补采某个时点
+python3 main.py snapshot --all                          # 补采当天所有已过时点
+python3 main.py catchup --dry-run                       # 只看缺哪些
+python3 main.py catchup                                 # 补写
 ```
 
 ## 系统运行日志（技术侧，排障用）
@@ -289,9 +299,11 @@ python3 main.py logs path            # 打印今天的 ops.log 路径
 ## 迁移 / 重新配置
 
 1. 把整个 `fate_wheel` 目录拷到新位置（新电脑或新路径都可以）。
-2. 运行 `./setup.sh`（可加 `--check` 验证数据源、`--test-notify` 发测试通知、`--channel wechat|feishu` 切换渠道、`--install-deps` 自动装依赖）。脚本会检查环境、建目录、把 `intraday_rules.md` 和 `setup/crons.json` 中的旧路径换成新路径、重新派生 WorkBuddy 任务定义、安装 `fate` 命令。
+2. 运行 `./setup.sh`（可加 `--check` 验证数据源、`--test-notify` 发测试通知、`--channel wechat|feishu` 切换渠道、`--install-deps` 自动装依赖）。脚本会检查环境、建目录、**把旧路径自动改写**（`intraday_rules.md`、`AGENTS.md`、`setup/crons.json` 的 `source_project` 与 `win_project`，后者用 `wslpath -w` 现算），从 `setup/crons.json` 重新派生 `setup/minimax/` 的任务定义，并安装 `fate` 与 `fw` 两个命令。
+   - `fw <子命令>` = `python3 main.py <子命令>`（prompt 里统一用它，脚本自带项目路径与 PATH）。
+   - 首次安装后要把 `%USERPROFILE%\bin` 加进 Windows 用户 PATH，并**重启 MiniMax Code**（已运行的进程读不到新 PATH），否则定时任务里的 `fw` 找不到。
 3. 新电脑上的通知：默认微信个人号，见 `setup/wechat_bridge/README.md` 启动 Windows 桥接；
    要改用飞书：`./setup.sh --channel feishu`，再 `lark-cli config init` 配置机器人应用（app-id / app-secret）。
    渠道与接收人都写在 `config/notify.json`（模板 `notify.example.json`）。
-4. 定时任务：脚本生成 `setup/WORKBUDDY_SETUP_PROMPT.md` 并复制到剪贴板，在 WorkBuddy 里新建会话粘贴即可重建 9 条 automation（盘前 09:00、盘中 6 条按分钟偏移、收盘评估 16:00、周五周报 17:00）。工具会删除所有「【fate-wheel】」前缀的旧任务再重建，不影响其它任务。
-5. 任务定义的单一数据源是 `setup/workbuddy/automations.json`（含 9 条 name/rrule/status）和 `setup/workbuddy/prompts/*.txt`（每条的完整 prompt）。它们由 `setup/workbuddy/_generate.py` 从 `setup/crons.json` 派生。以后改调度或 prompt：先改 `setup/crons.json`，跑 `python3 setup/workbuddy/_generate.py` 重新派生，再在 WorkBuddy 里重建任务。`setup/crons.json` 的原始 prompt 是 MiniMax 时代文案，派生时会自动加 WSL 环境头、删会话归档步骤、加盘中时点判断。
+4. 定时任务：脚本生成 `setup/MINIMAX_SETUP_PROMPT.md` 并复制到剪贴板，在 MiniMax Code 里新建会话粘贴即可重建 7 条主力 cron + 7 条兜底 cron（盘前 09:00、盘中 9:45/10-11/13-14 每 15 分钟、收盘 15:00、收盘评估 16:00、周五周报 17:00）。工具会删除所有「【fate-wheel】」前缀的旧任务再重建，不影响其它任务。
+5. 任务定义的单一数据源是 `setup/crons.json`。它由 `setup/minimax/_generate.py` 派生成 `tasks.json`（主力）、`tasks_fallback.json`（兜底）与 `prompts/*.txt`、`fallback/*.txt`。以后改调度或 prompt：先改 `setup/crons.json`，跑 `python3 setup/minimax/_generate.py` 重新派生即可，**不需要重建 MCode 里的任务**；只有改触发时间或模型才需要动任务本身。详见 `setup/minimax/README.md`。

@@ -3,14 +3,14 @@
 
 背景
 ----
-定时任务调度器（WorkBuddy automation 等）跑在 GUI 进程里，机器睡眠（合盖）期间
+定时任务调度器（agent 定时任务）跑在 GUI 进程里，机器睡眠（合盖）期间
 到点的任务会被静默跳过且**不补跑**（GUI 调度器在应用启动时重算下次运行时间，
 直接跳过已过期的触发点）。
 本脚本作为独立的兜底：检查当天日志缺了哪些时点，把它们补上。
 
 判定依据
 --------
-* 计划时点表与 crons.json 一致（09:00 盘前；9 点仅 09:45 一次；其余盘中每 10 分钟，含 15:00 收盘）。
+* 计划时点表与定时任务一致（09:00 盘前；9 点仅 09:45 一次；其余盘中每 15 分钟，含 15:00 收盘；2026-11-27 前为每 10 分钟）。
 * 当天日志里已有的 `## HH:MM` 段落视为已覆盖。
 * 时点过后 GRACE_MIN 分钟内不判缺失：cron 任务正在跑、还没写日志，此时补写会和正式段落重复。
 * 采集快照 cache/snapshots/{yyyyMMdd}_{HHMM}.json 提供该时点的行情数据；
@@ -38,7 +38,7 @@ SNAP_DIR = os.path.join(ROOT, "cache", "snapshots")
 
 # (时点, 类型)：premarket=盘前，intraday=盘中
 # 2026-11-19 调整：9 点只保留 09:45 一次（原 09:30/09:40/09:50 取消）；15:00 收盘保留。
-SLOTS = [
+SLOTS_10 = [
     ("09:00", "premarket"),
     ("09:45", "intraday"),
     ("10:00", "intraday"), ("10:10", "intraday"), ("10:20", "intraday"), ("10:30", "intraday"), ("10:40", "intraday"), ("10:50", "intraday"),
@@ -48,11 +48,29 @@ SLOTS = [
     ("15:00", "intraday"),
 ]
 
+# 2026-11-27 起盘中由每 10 分钟改为每 15 分钟（9:45 之后 10:00 起每 15 分钟一档，含 15:00）。
+# 此前的日期仍按旧表（SLOTS_10），补采 / 补跑历史日期不受影响。
+SLOT_SWITCH_DAY = "20261127"
+SLOTS = [
+    ("09:00", "premarket"),
+    ("09:45", "intraday"),
+    ("10:00", "intraday"), ("10:15", "intraday"), ("10:30", "intraday"), ("10:45", "intraday"),
+    ("11:00", "intraday"), ("11:15", "intraday"), ("11:30", "intraday"),
+    ("13:00", "intraday"), ("13:15", "intraday"), ("13:30", "intraday"), ("13:45", "intraday"),
+    ("14:00", "intraday"), ("14:15", "intraday"), ("14:30", "intraday"), ("14:45", "intraday"),
+    ("15:00", "intraday"),
+]
+
+
+def slots_for(day):
+    """该日期生效的时点表。"""
+    return SLOTS if (day or "") >= SLOT_SWITCH_DAY else SLOTS_10
+
 # 2026-11-04 14:40 起盘中由每 15 分钟改为每 10 分钟；当天此前按旧表运行，
 # 只检查新旧两表共有的整 15 分时点，免得把 09:40、10:10 这类当时不存在的时点补写成「数据缺失」。
 SCHEDULE_SWITCH = ("20261104", "14:40")
 
-GRACE_MIN = 7  # cron 单次分析约 1.5~3 分钟，留足余量；须小于时点间隔 10 分钟
+GRACE_MIN = 12  # 单次分析常要 5~10 分钟（主力失败时兜底还要再等），留足余量；须小于时点间隔 15 分钟
 GRACE_PREMARKET = 30  # 盘前要拉快照 + 搜索 + 核实前提，常要 10~25 分钟
 
 _SEC = re.compile(r"^##\s+(\d{1,2}:\d{2})")
@@ -249,7 +267,7 @@ def main():
     path = log_path(day)
     have = covered_slots(path)
     missing = []
-    for slot, kind in SLOTS:
+    for slot, kind in slots_for(day):
         hh, mm = slot.split(":")
         if int(hh) * 60 + int(mm) + (GRACE_PREMARKET if kind == "premarket" else GRACE_MIN) > cur:
             continue  # 还没到，或 cron 任务可能还在跑

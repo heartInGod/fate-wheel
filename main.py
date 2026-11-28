@@ -68,12 +68,19 @@ COMMANDS = {
     # 持仓前提
     "thesis":      ("src/core/thesis_cli.py",       "维护持仓定位前提"),
     # Agent 定时任务辅助
+    "sched":       ("src/agent/syssched.py",       "系统调度：确定性作业（快照/收盘/补漏）的 run / ensure / status"),
     "catchup":     ("src/agent/catchup.py",        "补齐错过的分析时段"),
     "snapshot":    ("src/agent/collect_snapshot.py", "计划时点行情快照归档"),
     "premarket":   ("src/agent/premarket_brief.py", "盘前简报"),
     "notify":      ("src/agent/notify.py",           "统一通知出口（微信/飞书，配置可切换）"),
     "dashboard":   ("src/agent/build_dashboard.py", "生成看板数据 dashboard.json / dashboard.js"),
+    # 后台 Agent 系统（docs/refactor/agent_system_design.md）
+    "store":       ("src/fw/cli.py", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
+    "ctl":         ("src/fw/cli.py", "运维：status / run <flow> / pause / resume / llm / decisions"),
+    "flows":       ("src/fw/cli.py", "Prefect 部署：deploy"),
+    "step":        ("src/fw/cli.py", "单步排障：overnight / archives / main / compute / gate / context / research / decide / intraday / review"),
 }
+FW_CLI = "src/fw/cli.py"
 
 
 def show_logs(args):
@@ -211,7 +218,8 @@ def main(argv=None):
     def _exec():
         saved = sys.argv
         try:
-            sys.argv = [target] + argv[1:]
+            # fw 子系统共用一个入口：把子命令组名（store/ctl/flows/step）一并传下去
+            sys.argv = [target] + (argv if rel_path == FW_CLI else argv[1:])
             runpy.run_path(target, run_name="__main__")
             return 0
         finally:

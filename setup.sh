@@ -1,8 +1,8 @@
 #!/bin/bash
 # fate_wheel 一键配置脚本（迁移到新电脑 / 新目录后运行）
 # 自动识别平台：macOS（Darwin）与 Linux / WSL。
-# 依赖安装按平台选包管理器（macOS: brew，Linux/WSL: apt-get）；
-# macOS 专属的休眠兜底（launchd + pmset）在其他平台自动跳过，改为提示手动补跑。
+# 依赖安装按平台选包管理器（macOS: brew，Linux/WSL: apt-get）。
+# 定时任务由 MiniMax Code 原生 cron（Windows 侧）调度，本脚本只负责派生任务定义、生成安装指令。
 #
 # 用法：
 #   ./setup.sh                    基础配置（检查环境、建目录、修正路径、安装 fate 命令、生成定时任务指令）
@@ -117,31 +117,50 @@ if [ ! -f "$CRONS" ]; then
   fail "缺少 setup/crons.json（定时任务定义），无法生成定时任务指令"
 else
   python3 - "$PROJECT" "$NEW_OPEN_ID" "$NEW_CHANNEL" <<'PY'
-import json, re, sys, pathlib
+import json, re, sys, pathlib, subprocess, shutil
 project, new_id, new_channel = sys.argv[1], sys.argv[2], sys.argv[3]
 root = pathlib.Path(project)
 crons_p = root / "setup" / "crons.json"
 data = json.loads(crons_p.read_text("utf-8"))
 old_project = data["source_project"]
+old_win = data.get("win_project") or ""
+# Windows 侧路径必须现算：迁移后 W: 挂载点不一定还对应 /home，写死会在换机器时错位
+new_win = old_win
+if shutil.which("wslpath"):
+    try:
+        new_win = subprocess.check_output(["wslpath", "-w", project], text=True).strip()
+    except subprocess.CalledProcessError:
+        pass
+if not new_win:
+    new_win = "W:" + project
 rules_p = root / "intraday_rules.md"
-rules = rules_p.read_text("utf-8")
+agents_p = root / "AGENTS.md"
+texts = {}
+for p in (rules_p, agents_p):
+    if p.exists():
+        texts[p] = p.read_text("utf-8")
 # 规则文件里实际写的工作目录（以防和 crons.json 记录的不一致）
-m = re.search(r"^工作目录：(.+)$", rules, re.M)
-old_paths = {old_project} | ({m.group(1).strip()} if m else set())
+m = re.search(r"^工作目录：(.+)$", texts.get(rules_p, ""), re.M)
+old_wsl = {old_project} | ({m.group(1).strip()} if m else set())
+pairs = [(op, project) for op in old_wsl if op != project]
+if old_win and new_win and old_win != new_win:
+    pairs.append((old_win, new_win))
 changed = []
-for op in old_paths:
-    if op != project:
-        rules = rules.replace(op, project)
-        for t in data["tasks"]:
-            t["prompt"] = t["prompt"].replace(op, project)
-        changed.append(f"路径 {op} → {project}")
+for op, new in pairs:
+    for p in texts:
+        texts[p] = texts[p].replace(op, new)
+    for t in data["tasks"]:
+        t["prompt"] = t["prompt"].replace(op, new)
+    changed.append(f"{op} → {new}")
 data["source_project"] = project
-rules_p.write_text(rules, "utf-8")
+data["win_project"] = new_win
+for p, txt in texts.items():
+    p.write_text(txt, "utf-8")
 crons_p.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
 for c in changed:
-    print(f"  \033[32m✓\033[0m 已替换{c}（intraday_rules.md、setup/crons.json）")
+    print(f"  \033[32m✓\033[0m 已替换路径 {c}（intraday_rules.md / AGENTS.md / setup/crons.json）")
 if not changed:
-    print(f"  \033[32m✓\033[0m 项目路径无需修改（{project}）")
+    print(f"  \033[32m✓\033[0m 项目路径无需修改（{project} / {new_win}）")
 
 # 通知配置：渠道 / 飞书 open_id 都写到 config/notify.json（模板已在第 1 步复制）
 notify_p = root / "config" / "notify.json"
@@ -250,8 +269,62 @@ case ":$PATH:" in
     fi ;;
 esac
 
+# ---------------------------------------------------------------- 4b. fw 命令
+step "4b. 安装 fw 命令（prompt 统一入口）"
+# prompt 里所有 main.py 调用都写成 `fw <子命令>`：路径与 PATH 都收在这里，
+# 迁移时只改 setup/crons.json 的路径字段 + 重跑本脚本，prompt 正文不含任何绝对路径。
+cat > "$BIN_DIR/fw" <<EOF
+#!/bin/bash
+# fw <子命令>：等价于 python3 main.py <子命令>（由 setup.sh 生成）
+# 自带 PATH（lark-cli 在 ~/.local/bin，非登录 shell 里不在默认 PATH）与项目路径。
+export PATH="\$HOME/.local/bin:\$PATH"
+cd "$PROJECT" || exit 1
+exec python3 main.py "\$@"
+EOF
+chmod +x "$BIN_DIR/fw"
+ok "$BIN_DIR/fw"
+
+# Windows 侧薄包装：让 agent 在 PowerShell 里直接敲 fw，不必拼 wsl.exe 和引号
+FW_WIN_DIR=""
+if [ "$PLATFORM" = "wsl" ] && command -v cmd.exe >/dev/null 2>&1; then
+  WIN_PROFILE="$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r\n')"
+  if [ -n "$WIN_PROFILE" ]; then
+    FW_WIN_DIR="$(wslpath -u "$WIN_PROFILE")/bin"
+    mkdir -p "$FW_WIN_DIR"
+    printf '@echo off\r\nwsl.exe -e %s/fw %%*\r\n' "$BIN_DIR" > "$FW_WIN_DIR/fw.cmd"
+    ok "$FW_WIN_DIR/fw.cmd → wsl.exe -e $BIN_DIR/fw"
+    WIN_PATH_NOW="$(cmd.exe /c 'echo %PATH%' 2>/dev/null | tr -d '\r\n')"
+    case ";$WIN_PATH_NOW;" in
+      *";$WIN_PROFILE\\bin;"*) ok "Windows PATH 已包含 $WIN_PROFILE\\bin" ;;
+      *)
+        warn "Windows PATH 里还没有 $WIN_PROFILE\\bin"
+        echo "  → 加进去（当前用户，一条命令，不需要管理员）："
+        echo "     powershell -c \"[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';$WIN_PROFILE\\bin', 'User')\""
+        echo "  → 加完要重启 MiniMax Code（已运行的进程读不到新 PATH）"
+        ;;
+    esac
+  fi
+else
+  echo "  → 非 WSL 平台：只装 WSL/Linux 侧的 fw，prompt 里用 fw <子命令>"
+fi
+
+# ---------------------------------------------------------------- 4c. 系统调度
+step "4c. 系统调度（Windows 任务计划程序）"
+# 确定性作业（时点快照 / 收盘 evaluate+calibrate / 日终补漏）不放在 agent 定时任务里，
+# 由操作系统调度：定义在 setup/scheduler/jobs.json，install.ps1 注册到 \fate-wheel\ 文件夹（重跑即更新）。
+if [ "$PLATFORM" = "wsl" ] && command -v powershell.exe >/dev/null 2>&1; then
+  if powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$PROJECT/setup/scheduler/install.ps1")" 2>/dev/null | sed 's/^/  /'; then
+    ok "系统作业已注册（查看：fw sched jobs；当天结果：fw sched status）"
+  else
+    warn "系统作业注册失败：在 Windows 里手动运行 powershell -ExecutionPolicy Bypass -File setup\\scheduler\\install.ps1"
+  fi
+else
+  echo "  → 非 WSL 平台：按 setup/scheduler/jobs.json 自行配置 cron/systemd，命令为 fw sched run <作业>"
+fi
+
 # ---------------------------------------------------------------- 5. 自检
 step "5. 自检"
+
 if N=$(python3 main.py fetch list 2>/dev/null | grep -c '^|'); then
   ok "fetch_data.py 可运行（接口表 $N 行）"
 else
@@ -343,19 +416,14 @@ echo "  ------------------------------------------------------------"
 sed 's/^/  /' "$OUT"
 echo "  ------------------------------------------------------------"
 
-step "7. 漏跑补兜（sleep guard，仍建议）"
-if [ "$PLATFORM" = "macos" ]; then
-  if launchctl list 2>/dev/null | grep -q "com.fatewheel.catchup"; then
-    ok "已安装（com.fatewheel.collect / com.fatewheel.catchup）"
-  else
-    warn "未安装。机器合盖睡眠时定时任务可能被跳过且不补跑。"
-    echo "  → 执行 ./setup/setup_sleep_guard.sh install  安装（定时唤醒那步需要 sudo 密码；之后每 30 天跑一次 ./setup/setup_sleep_guard.sh wake 续期）"
-    echo "  → 装完用 ./setup/setup_sleep_guard.sh status  查看状态"
-  fi
+step "7. 漏跑补兜（手动）"
+if [ -d "$PROJECT/cache/snapshots" ] && [ -n "$(ls -A "$PROJECT/cache/snapshots" 2>/dev/null)" ]; then
+  ok "已有归档快照（cache/snapshots/），补跑有数据可用"
 else
-  ok "当前平台 $PLATFORM：macOS launchd / pmset 休眠兜底不适用，已跳过"
-  echo "  → 睡眠后若日志缺失，手动补跑：python3 main.py catchup、python3 main.py snapshot"
+  warn "cache/snapshots/ 为空：引擎「与上一时点相比」类规则取不到基准，catchup 也没有当时的行情。"
 fi
+echo "  → 睡眠/关机后若日志缺失，手动补跑：python3 main.py snapshot --all 与 python3 main.py catchup"
+echo "  → 要长期自动化，在 MiniMax Code 里另建一条按计划时点执行 main.py snapshot 的 cron"
 
 step "完成"
 if [ $WARNINGS = 0 ]; then ok "全部通过"; else warn "共 $WARNINGS 项需要处理（见上方 ! / ✗）"; fi

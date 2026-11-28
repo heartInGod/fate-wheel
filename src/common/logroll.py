@@ -145,7 +145,7 @@ class _DailyFileHandler:
 
             def emit(self, r):
                 try:
-                    if str(self.p) != self.cur:
+                    if self.f is None or str(self.p) != self.cur:
                         if self.f:
                             self.f.close()
                         self.cur = str(self.p)

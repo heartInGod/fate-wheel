@@ -4,17 +4,20 @@
   - **文件读写**：用 read / edit / write 工具，路径一律写**相对工作目录的相对路径**，例如
     `setup/minimax/prompts/x.txt`、`data/report/20261124.md`、`cache/notify_msg.txt`。
     不要写 `W:\home\fox\projects\fate-wheel\...` 这种绝对路径（工具会拒绝：UNC/映射盘路径被拦），也不要写 `/home/...`（Windows 侧不认）。
-  - **命令**：所有 `python3 main.py ...`、`date` 等一律通过 WSL 执行：
-      wsl.exe -e bash -lc 'cd /home/fox/projects/fate-wheel && <命令>'
-    例：wsl.exe -e bash -lc 'cd /home/fox/projects/fate-wheel && python3 main.py signals'
+  - **命令**：所有 `python3 main.py ...` 一律用包装命令 `fw`（已含项目路径与 PATH，参数原样透传）：
+      fw signals
+      fw fetch snapshot mode=intraday
+      fw notify --file cache/notify_msg.txt
+    不要手拼 `wsl.exe ... python3 main.py ...`，也不要在 Windows 侧直接运行 python。
+    其他 shell 命令（如取日期）仍走 WSL：
+      wsl.exe -e bash -lc 'date +%Y%m%d'
     wsl.exe 会先打印几行 "Failed to translate ..." 路径警告，是噪音，不影响结果与退出码。
-    不要在 Windows 侧直接运行 python。
   - 日期以 WSL 的 `date +%Y%m%d` 为准（Asia/Shanghai）。
   - 联网搜索用 web_search 工具（freshness=day/week）。
   - 运行时间长的命令（如 calibrate、core review、snapshot）若被转入后台，用 task_output 等它跑完再继续。
-  - 通知统一用 `python3 main.py notify`，渠道在 config/notify.json，当前是 **feishu（飞书机器人私聊）**。
-    PowerShell → wsl → bash 多层引号容易吃掉消息里的引号：正文先用 write 工具写到 `cache/notify_msg.txt`，
-    再运行 wsl.exe -e bash -lc 'cd /home/fox/projects/fate-wheel && python3 main.py notify --file cache/notify_msg.txt'。
+  - 通知统一用 `fw notify`，渠道在 config/notify.json，当前是 **feishu（飞书机器人私聊）**。
+    正文先用 write 工具写到 `cache/notify_msg.txt`，再 `fw notify --file cache/notify_msg.txt`：
+    直接传 --text 时引号和 $ 容易被 PowerShell 层吃掉，用文件最稳。
     发送失败不要反复重试，在当天日志注明「通知未发送（原因）」，任务其余部分照常完成。不要自己拼 lark-cli 命令。
   - **通知只发总结正文，不要发文件**：不要把 data/report/*.md 等报告文件作为附件/文件发出（飞书、微信都一样），
     也不要用 lark-cli 的 --file。报告照常写进项目文件，手机上只看正文里的结论、数字和操作建议。
@@ -25,7 +28,7 @@
 工作目录：/home/fox/projects/fate-wheel
 
 步骤：
-1. 运行 `python3 main.py fetch snapshot mode=premarket` 获取盘前汇总数据（JSON，接口说明见 DATA_SOURCES.md）。其中包含：
+1. 运行 `python3 main.py sched ensure premarket` 获取盘前汇总数据（JSON，接口说明见 DATA_SOURCES.md）。系统调度 08:45 已预先采集；本命令在 30 分钟内的快照存在时直接输出它，否则当场抓取（系统采集正在跑时先等它跑完）——输出与 `fetch snapshot mode=premarket` 完全相同，不要再另外运行 fetch snapshot。其中包含：
    - market（今天 A股/港股是否开市，盘前以最近行情日期判断，可能仍是上一交易日）、account（总资产、可用资金）、indices（A股/港股/美股主要指数，含纳指100隔夜表现）；
    - positions：每只持仓的上一交易日行情、持仓数量/成本/定位、**可用数量 available（已按 T+1 推导到今天，当日买入的部分在 locked_today 里，不要再手工扣减冻结份额）**、tech 技术位（均线、近20/60日高低点）、fund_flow_5d 近5日资金流、margin_3d 两融、announcements_3d 近3日官方公告（A股/ETF巨潮、港股披露易）、announcements_new 上次同步后新收录的公告（重点看，多为昨晚盘后发布）、news 个股新闻、thesis 定位前提（见第 2b 步）；
    - etf_premium（ETF 溢价率，159659 看 premium_pct）、connect_flow 南向资金、sector_flow_in/out 板块资金榜、flash_news 7x24 快讯；market_pulse 上一交易日宽基 ETF 全天量比（沪深300/上证50/A500/中小盘/科创创业），其中 market_pulse.shares 是沪市宽基 ETF 近 5 个交易日的份额日变化（净申购，国家队买入 ETF 会表现为沪深300ETF 份额单日 +5% 以上）、policy_news 上一交易日 15:00 以来的政策 / 国家队相关快讯（汇金、证金、平准、稳市、增持再贷款、证监会/央行涉股市表态等）；errors 列出失败的接口。

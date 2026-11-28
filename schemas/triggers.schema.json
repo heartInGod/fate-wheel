@@ -1,0 +1,111 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/triggers/v1",
+ "title": "triggers",
+ "description": "规则触发的观察（带证据与 EV 统计），不带动作结论",
+ "type": "object",
+ "required": [
+  "slot",
+  "triggers"
+ ],
+ "properties": {
+  "slot": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "triggers": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "code",
+     "rule",
+     "direction"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "rule": {
+      "type": "string"
+     },
+     "type": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "direction": {
+      "enum": [
+       "up",
+       "down",
+       "buy_side",
+       "sell_side",
+       "neutral"
+      ]
+     },
+     "price": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "zone": {
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ev": {
+      "type": [
+       "object",
+       "null"
+      ]
+     },
+     "status": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "metrics": {
+      "type": [
+       "object",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "open_trades": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "suppressed": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

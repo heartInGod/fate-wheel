@@ -1,0 +1,44 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/indices/v1",
+ "title": "indices",
+ "description": "指数（含隔夜美股/港股）与开市状态",
+ "type": "object",
+ "required": [
+  "indices"
+ ],
+ "properties": {
+  "market_status": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "indices": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "price": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

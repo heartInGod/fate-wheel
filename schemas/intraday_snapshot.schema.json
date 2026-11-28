@@ -1,0 +1,49 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/intraday_snapshot/v1",
+ "title": "intraday_snapshot",
+ "description": "盘中时点快照（兼容旧 snapshot 结构，供规则引擎读取）",
+ "type": "object",
+ "required": [
+  "mode",
+  "positions"
+ ],
+ "properties": {
+  "mode": {
+   "const": "intraday"
+  },
+  "slot": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "positions": {
+   "type": "array"
+  },
+  "watchlist": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "account": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "market": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "errors": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

@@ -1,0 +1,47 @@
+【运行环境 · 必读】
+你现在由 MiniMax Code 定时任务触发执行。
+  - 你的工作目录：W:\home\fox\projects\fate-wheel（Windows 路径）；项目代码与数据在 WSL：/home/fox/projects/fate-wheel（同一份文件）。
+  - **文件读写**：用 read / edit / write 工具，路径一律写**相对工作目录的相对路径**，例如
+    `setup/minimax/prompts/x.txt`、`data/report/20261124.md`、`cache/notify_msg.txt`。
+    不要写 `W:\home\fox\projects\fate-wheel\...` 这种绝对路径（工具会拒绝：UNC/映射盘路径被拦），也不要写 `/home/...`（Windows 侧不认）。
+  - **命令**：所有 `python3 main.py ...` 一律用包装命令 `fw`（已含项目路径与 PATH，参数原样透传）：
+      fw signals
+      fw fetch snapshot mode=intraday
+      fw notify --file cache/notify_msg.txt
+    不要手拼 `wsl.exe ... python3 main.py ...`，也不要在 Windows 侧直接运行 python。
+    其他 shell 命令（如取日期）仍走 WSL：
+      wsl.exe -e bash -lc 'date +%Y%m%d'
+    wsl.exe 会先打印几行 "Failed to translate ..." 路径警告，是噪音，不影响结果与退出码。
+  - 日期以 WSL 的 `date +%Y%m%d` 为准（Asia/Shanghai）。
+  - 联网搜索用 web_search 工具（freshness=day/week）。
+  - 运行时间长的命令（如 calibrate、core review、snapshot）若被转入后台，用 task_output 等它跑完再继续。
+  - 通知统一用 `fw notify`，渠道在 config/notify.json，当前是 **feishu（飞书机器人私聊）**。
+    正文先用 write 工具写到 `cache/notify_msg.txt`，再 `fw notify --file cache/notify_msg.txt`：
+    直接传 --text 时引号和 $ 容易被 PowerShell 层吃掉，用文件最稳。
+    发送失败不要反复重试，在当天日志注明「通知未发送（原因）」，任务其余部分照常完成。不要自己拼 lark-cli 命令。
+  - **通知只发总结正文，不要发文件**：不要把 data/report/*.md 等报告文件作为附件/文件发出（飞书、微信都一样），
+    也不要用 lark-cli 的 --file。报告照常写进项目文件，手机上只看正文里的结论、数字和操作建议。
+  - 下文出现的相对路径（data/、data/report/、logs/、cache/ 等）都相对项目根目录；
+    下文的「工作目录：/home/fox/projects/fate-wheel」即上面的项目路径。
+
+【每日会话清理 · 18:00】
+今天的复盘分析（16:00 收盘建议评估，周五还有 17:00 长线仓周报）此时都应已结束。
+你的唯一任务：把本项目今天及以前遗留的定时任务分析会话全部归档。不跑任何分析、不写报告。
+
+1. 用 mavis 工具 `session get`（session_id="me"）拿到当前会话 ID，后面排除它。
+2. 用 `session list`（agent_name="me", archive_filter="Unarchived", limit=100；返回 nextCursor 就继续翻页）
+   列出全部未归档会话，筛选同时满足下列条件的：
+   - purpose 以 `cron:` 开头（定时任务创建的会话，含名字带「·兜底」的兜底会话、
+     盘前分析、盘中分析各档、收盘分析、收盘建议评估、长线仓周报）；
+   - workspaceDir 为 W:\home\fox\projects\fate-wheel（或 /home/fox/projects/fate-wheel）；
+   - 不是当前会话；
+   - status 不是 `started` / `running`（仍在跑的不动，明天 18:00 再收）。
+   status 为 `error`（如模型 503 失败的主力会话）和 `idle` 的都要归档。
+   没有 cron purpose 的会话（张小凡手动开的）一律不动；其他项目的会话一律不动。
+3. 对每个命中的会话调用 `session update`（**只传** session_id 和 archived=true，不要带 source 参数），
+   只归档不删除；单个失败记下原因，继续处理其余，不要反复重试。
+4. 取日期：wsl.exe -e bash -lc 'cd /home/fox/projects/fate-wheel && date +%Y%m%d'，记作 YYYYMMDD。
+   若 `data/report/YYYYMMDD.md` 存在，在文件末尾追加一行（只追加，不改已有内容）：
+   `- 18:00 会话清理：已归档 N 个（失败 M 个：原因）`，没有可归档的写 `0 个`。
+   文件不存在（休市日没有日志）就不写，也不要创建它。
+5. 不发通知。完成即结束。

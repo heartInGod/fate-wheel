@@ -1,0 +1,108 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/manifest/v1",
+ "title": "manifest",
+ "description": "每日数据包清单：每个数据集的状态、schema、sha256、错误数、是否关键",
+ "type": "object",
+ "required": [
+  "trade_date",
+  "updated_at",
+  "datasets"
+ ],
+ "properties": {
+  "trade_date": {
+   "type": "string"
+  },
+  "updated_at": {
+   "type": "string"
+  },
+  "ready": {
+   "type": [
+    "boolean",
+    "null"
+   ]
+  },
+  "gate": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "datasets": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "name",
+     "path",
+     "status"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "schema": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "schema_version": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "as_of": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "generated_at": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "enum": [
+       "ok",
+       "partial",
+       "failed",
+       "missing",
+       "skipped"
+      ]
+     },
+     "error_count": {
+      "type": "integer"
+     },
+     "critical": {
+      "type": "boolean"
+     },
+     "job_run_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

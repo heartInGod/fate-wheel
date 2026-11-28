@@ -5,13 +5,13 @@
 任务定义与逐条 prompt 已在项目内生成好，不要自己重新设计调度；fate-wheel 之外的任务一律不要动。
 
 ## 要创建的任务（共 7 条，全部 enabled）
-  - 【fate-wheel】盘前分析 09:00：`0 9 * * *`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】盘中分析 9:45：`45 9 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】盘中分析 10/13/14 点每 10 分钟：`0,10,20,30,40,50 10,13,14 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】盘中分析 11:00-11:30：`0,10,20,30 11 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】收盘分析 15:00：`0 15 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】收盘建议评估 16:00：`0 16 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
-  - 【fate-wheel】长线仓复查周报 周五 17:00：`0 17 * * 5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia/gpt-6.2-astra）
+  - 【fate-wheel】盘前分析 09:00：`0 9 * * *`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】盘中分析 9:45：`45 9 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】盘中分析 10/13/14 点每 15 分钟：`0,15,30,45 10,13,14 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】盘中分析 11:00-11:30：`0,15,30 11 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】收盘分析 15:00：`0 15 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】收盘建议评估 16:00：`0 16 * * 1-5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
+  - 【fate-wheel】长线仓复查周报 周五 17:00：`0 17 * * 5`（Asia/Shanghai，project=W:\home\fox\projects\fate-wheel，model=custom_provider:mafia-anthropic/claude-opus-5-5）
 
 说明：MCode 的 cron 支持标准 5 段表达式（含逗号列表），所以调度直接用回原始写法，
 不需要 WorkBuddy 时代「每小时触发 + prompt 内判断小时」的绕法。

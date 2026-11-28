@@ -1,0 +1,65 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/account/v1",
+ "title": "account",
+ "description": "账户快照（来自台账，标注确认日期）",
+ "type": "object",
+ "required": [
+  "account"
+ ],
+ "properties": {
+  "account": {
+   "type": "object",
+   "properties": {
+    "updated": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "total_assets": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "market_value": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "cash_available": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "float_pnl": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "position_ratio": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   }
+  },
+  "ledger_source": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "age_days": {
+   "type": [
+    "integer",
+    "null"
+   ]
+  }
+ }
+}
