@@ -1,4 +1,4 @@
-"""决策上下文包（由 premarket_brief.py 演进）：读 compute/* 与数据包 → context_<task>.json（结构化）+ .md（进 prompt）。
+"""决策上下文包：读 compute/* 与数据包 → context_<task>.json（结构化）+ .md（进 prompt）。
 
 七个区块（第 5.4 节）：运行信息/降级、大盘、账户与组合、持仓逐只、自选、复盘、硬约束摘要；
 另加检索结果（research_digest）。每块带来源与 as_of。
@@ -69,7 +69,7 @@ def _uniq_titles(items, skip=()):
 
 def _experience():
     try:
-        import experience_store as es
+        from fw.util import experience_store as es
         path = es.current_path()
         with open(path, encoding="utf-8") as f:
             return C.relpath(path), f.read()

@@ -27,7 +27,7 @@ def append_log(trade_date, text) -> str:
 
 
 def _send(text) -> tuple[bool, str, str]:
-    import notify as N  # src/agent/notify.py
+    from fw import notify as N
     cfg = N.load_config()
     ch = cfg.get("channel")
     if ch == "feishu":
@@ -66,7 +66,7 @@ def alert(title, detail, trade_date=None, extra=None, dedup_key=None) -> str:
     text = system_alert(title, detail, trade_date, extra)
     key = dedup_key or f"system-{C.now().strftime('%Y%m%d%H%M')}-{C.sha256_text(title)[:8]}"
     try:
-        import logroll
+        from fw.util import logroll
         logroll.logger("fw.alert").warning("ALERT %s: %s", title, str(detail)[:300], extra={"file_only": True})
     except Exception:  # noqa: BLE001
         pass

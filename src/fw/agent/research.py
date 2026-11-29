@@ -139,7 +139,8 @@ def _mcode_cmd(cfg, workdir, schema_path, sys_path, diag_dir, question):
 def run_one(q, trade_date, cfg, runner=None) -> dict:
     """runner(cmd, cwd, timeout) -> (returncode, stdout_lines)；测试时注入。"""
     work = tempfile.mkdtemp(prefix=f"fw_research_{C.compact_date(trade_date)}_")
-    diag = os.path.join(C.ROOT, "logs", C.norm_date(trade_date), "research", q["id"])
+    # 诊断目录：本问题的落盘目录（stream/stderr）；mcode 的 --diagnostics-dir 要求是不存在的新目录，每次尝试单独给一个子目录
+    diag = os.path.join(C.ROOT, "logs", C.norm_date(trade_date), "research", f"{q['id']}-{C.now().strftime('%H%M%S')}")
     os.makedirs(diag, exist_ok=True)
     schema_path = os.path.join(work, "schema.json")
     sys_path = os.path.join(work, "sysprompt.md")
@@ -148,15 +149,18 @@ def run_one(q, trade_date, cfg, runner=None) -> dict:
         json.dump({k: v for k, v in rs.items() if not k.startswith("$") and k not in ("title", "description")}, f, ensure_ascii=False)
     with open(sys_path, "w", encoding="utf-8") as f:
         f.write(SYSTEM_PROMPT)
-    cmd = _mcode_cmd(cfg, work, schema_path, sys_path, diag, q["question"])
+    stderr = {}
 
     def default_runner(cmd, cwd, timeout):
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        stderr["text"] = p.stderr or ""
         return p.returncode, p.stdout.splitlines()
 
     attempts = []
     try:
-        for attempt in range(2):  # STRUCTURED_OUTPUT_INVALID 重试 1 次
+        for attempt in range(2):  # 结构化输出偶发失败时重试 1 次
+            cmd = _mcode_cmd(cfg, work, schema_path, sys_path, os.path.join(diag, f"mcode_{attempt}"), q["question"])
+            stderr.clear()
             try:
                 rc, lines = (runner or default_runner)(cmd, work, 420)
             except (subprocess.TimeoutExpired, OSError) as e:
@@ -165,14 +169,21 @@ def run_one(q, trade_date, cfg, runner=None) -> dict:
             au = audit_stream(lines)
             with open(os.path.join(diag, f"stream_{attempt}.jsonl"), "w", encoding="utf-8") as f:
                 f.write("\n".join(lines))
+            if stderr.get("text"):
+                with open(os.path.join(diag, f"stderr_{attempt}.txt"), "w", encoding="utf-8") as f:
+                    f.write(stderr["text"])
             r = au["result"] or {}
-            attempts.append({"rc": rc, "status": r.get("status"), "error": r.get("error"), "tools": len(au["tools"])})
+            attempts.append({"rc": rc, "status": r.get("status"), "error": r.get("error"), "tools": len(au["tools"]),
+                             **({"stderr": stderr["text"].strip()[-300:]} if stderr.get("text") and not r else {})})
             if au["forbidden"]:
                 return {**q, "status": "invalid", "error": f"出现非检索工具调用：{[t['name'] for t in au['forbidden']]}",
                         "tools": au["tools"], "attempts": attempts, "forbidden": True}
             if r.get("status") != "succeeded":
-                err = json.dumps(r.get("error"), ensure_ascii=False) if r.get("error") else f"rc={rc}"
-                if "STRUCTURED_OUTPUT_INVALID" in err and attempt == 0:
+                err = json.dumps(r.get("error"), ensure_ascii=False) if r.get("error") else \
+                    f"rc={rc}" + (f"：{stderr['text'].strip()[-200:]}" if stderr.get("text") else "")
+                # 结构化输出偶发失败（STRUCTURED_OUTPUT_INVALID / "not valid JSON"）或非 0 退出且无结果：重试 1 次
+                retryable = "STRUCTURED_OUTPUT_INVALID" in err or "not valid JSON" in err or not r
+                if retryable and attempt == 0:
                     continue
                 return {**q, "status": "failed", "error": err[:300], "tools": au["tools"], "attempts": attempts}
             out = r.get("output")

@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 import os as _os, sys as _sys
-_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path.insert(0, _root)
-_sys.path.insert(0, _os.path.join(_root, "common"))
-from paths import setup_sys_path as _ssp; _ssp()
-"""规则引擎 / 信号记录 / 收盘评估的离线单元测试：python3 test_signals.py
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # src/
+"""规则引擎 / 收盘评估 / 动态阈值的离线单元测试：python3 test_signals.py
 
 不联网、不碰真实数据：信号目录和快照目录都指向临时目录，行情用假数据替换。
 """
@@ -15,20 +12,20 @@ import os
 import sys
 import tempfile
 
-from paths import ROOT, setup_sys_path; setup_sys_path()
-from datamul import data_path
+from fw.common import ROOT
+from fw.util.datamul import data_path
 
-import evaluate as ev
-import record_signal as rs
-import signal_store as st
-import signals_engine as se
+from fw.engine import evaluate as ev
+from fw.engine import signal_store as st
+from fw.engine import signals_engine as se
 
 FAILED = []
 TMP = tempfile.mkdtemp(prefix="fw_test_")
 st.SIG_DIR = os.path.join(TMP, "signals")
 se.SNAP_DIR = os.path.join(TMP, "snapshots")
 PARAMS = st.load_params()
-import core_value as cv
+from fw.engine import core_value as cv
+_REAL_LOAD_CORE = cv.load_core
 cv.load_core = lambda params, today=None: None   # 不读真实 core_auto.json：默认全部按交易仓，两仓用例单独构造
 PARAMS["auto"]["enabled"] = False   # 1~5 节测固定阈值；动态阈值/EV 在第 6 节用构造的 auto 测
 DAY = "20261030"
@@ -142,52 +139,6 @@ s3 = snap([pos(code="600001", name="减仓股", stance="逢反弹减仓", price=
                tech={"ma5": 10.45})], now="2026-10-30 10:45:10")
 res3 = se.run(s3, PARAMS, record=True)
 check("价格变化 4% → 允许再次提醒", [x["code"] for x in res3["candidates"]], ["600001"])
-
-rid = [x["id"] for x in res["candidates"] if x["code"] == "600001"][0]
-quiet(rs.cmd_mark, DAY, [rid], "send_failed")
-s4 = snap([pos(code="600001", name="减仓股", stance="逢反弹减仓", price=10.0, low=9.8, high=10.3,
-               tech={"ma5": 10.05})], now="2026-10-30 11:00:10")
-res4 = se.run(s4, PARAMS, record=False)
-check("发送失败的信号不参与去重 → 可重提", [x["code"] for x in res4["candidates"]], ["600001"])
-
-print("\n== 3. record_signal ==")
-r, out = quiet(rs.cmd_decide, DAY, [res3["candidates"][0]["id"], "reject", "--note", "量能不配合"])
-check("decide reject 成功", r, 0)
-check("否决后状态", st.load_signals(DAY)[res3["candidates"][0]["id"]].get("decision"), "reject")
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600001", "--type", "减仓", "--price", "10.45", "--time", "10:50"])
-check("被否决的同向信号仍参与去重 → add 拒绝（返回 3）", r, 3)
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600001", "--type", "减仓", "--price", "10.45", "--time", "10:50", "--force"])
-check("--force 可强制记录", r, 0)
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600002", "--type", "做T低吸", "--zone", "9.8~10.0", "--time", "08:00"])
-check("做T低吸不带 --back → 拒绝（返回 2）", r, 2)
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600002", "--type", "做T低吸", "--zone", "9.8~10.0",
-                                 "--back", "9.9~10.1", "--time", "08:00"])
-check("卖回区不高于低吸价 → 拒绝（返回 2）", r, 2)
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600003", "--type", "做T高抛", "--zone", "10.2~10.3",
-                                 "--back", "10.25~10.4", "--time", "08:00"])
-check("回补区不低于高抛价 → 拒绝（返回 2）", r, 2)
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600002", "--type", "做T低吸", "--zone", "9.8~10.0",
-                                 "--back", "10.2~10.3", "--time", "08:00"])
-check("做T低吸成对 → 记录成功", r, 0)
-sid = out.strip().splitlines()[-1]
-check("卖回区写入", st.load_signals(DAY)[sid].get("pair_zone"), [10.2, 10.3])
-check("盘前 add 自动标 llm_premarket", st.load_signals(DAY)[sid]["rule"], "llm_premarket")
-check("区间解析", st.load_signals(DAY)[sid]["zone"], [9.8, 10.0])
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600005", "--type", "加仓", "--price", "10", "--time", "10:00"])
-check("加仓 add 成功", r, 0)
-sid5 = out.strip().splitlines()[-1]
-check("买入类自动带 +3% 止盈价/持有天数", (st.load_signals(DAY)[sid5].get("tp_price"), st.load_signals(DAY)[sid5].get("hold_days")), (10.3, 5))
-r, out = quiet(rs.cmd_add, DAY, ["--code", "600006", "--type", "加仓", "--price", "10", "--tp", "10.8", "--time", "10:00"])
-check("--tp 可改写止盈价", st.load_signals(DAY)[out.strip().splitlines()[-1]].get("tp_price"), 10.8)
-check("数量解析：1万~1.5万股", rs._qty("建议卖 1万~1.5万股"), 10000)
-st.append_events(DAY, [{"event": "candidate", "id": "T-OLD", "code": "600004", "type": "t_high",
-                        "time": "10:00", "price": 10.0, "zone": [10.0, 10.1], "status": "new"}])
-r, out = quiet(rs.cmd_decide, DAY, ["T-OLD", "accept"])
-check("采纳没有回补区的做T候选 → 拒绝（返回 2）", r, 2)
-r, out = quiet(rs.cmd_decide, DAY, ["T-OLD", "accept", "--back", "9.8~9.85"])
-check("采纳时用 --back 补上回补区 → 成功", (r, st.load_signals(DAY)["T-OLD"].get("pair_zone")), (0, [9.8, 9.85]))
-r, out = quiet(rs.cmd_decide, DAY, ["T-OLD", "reject"])
-check("否决做T不要求回补区", r, 0)
 
 # ------------------------------------------------------------------ 评估
 print("\n== 4. evaluate：评分口径 ==")
@@ -341,7 +292,7 @@ pn = se.classify_pulse({"market_pulse": mpulse(1.1), "policy_news": [{"time": "2
 check("政策快讯列入 reasons / policy_news", (pn["reasons"][-1], pn["policy_news"][0][:5]), ("政策快讯 1 条", "10:02"))
 
 import datetime as _dt
-from datasources import market_pulse as _mp
+from fw.sources import market_pulse as _mp
 _today = _dt.date.today().strftime("%Y%m%d")
 _fake = {f"2026010{i}": [("0935", 1.0, 1.0, 1.0, 100.0), ("1500", 1.0, 1.0, 1.0, 1000.0)] for i in range(1, 7)}
 _fake["20260106"] = [("0935", 1.0, 1.0, 1.0, 300.0), ("1500", 1.0, 1.0, 1.0, 3000.0)]
@@ -382,24 +333,10 @@ rp = se.run(sp, PARAMS, record=False)
 check("normal 时不加 flag", any("勿追跌" in f for c in rp["candidates"] for f in c["flags"]), False)
 check("盘前也输出 market_pulse", se.premarket_levels({"positions": [], "market_pulse": mpulse(3.5)}, PARAMS)["market_pulse"]["level"], "strong")
 
-print("\n== 5. collect_snapshot.match_slot ==")
-try:
-    import collect_snapshot as cs
-    # 2026-11-19 起 9 点只保留 09:45 一档（09:40 已取消），系统调度在 09:43 触发
-    for day, hm, want in (("20261126", "08:59", "09:00"), ("20261126", "11:19", "11:20"), ("20261126", "09:43", "09:45"),
-                          ("20261126", "14:59", "15:00"), ("20261126", "10:16", "10:10"), ("20261126", "10:13", "10:10"),
-                          ("20261126", "11:45", "11:30"),
-                          ("20261127", "10:13", "10:15"), ("20261127", "10:18", "10:15"), ("20261127", "11:29", "11:30"),
-                          ("20261127", "14:47", "14:45"), ("20261127", "11:45", "11:30")):
-        h, m = map(int, hm.split(":"))
-        check(f"{day} {hm} → {want}", (cs.match_slot(h * 60 + m, day) or (None, None))[1], want)
-except ImportError as e:  # noqa: F841
-    print("  skip（collect_snapshot 不可导入）")
-
 print("\n== 6. 动态阈值 / EV / 仓位 ==")
 import copy as _copy
-import auto_params as ap
-import fees
+from fw.engine import auto_params as ap
+from fw.engine import fees
 check("ETF 1 万往返手续费 10 元", round(fees.round_trip(10000, "159813"), 2), 10.0)
 check("A 股 1 万往返 15.2 元", round(fees.round_trip(10000, "600000"), 2), 15.2)
 check("港股识别", (fees.kind_of("00100"), fees.kind_of("0100.HK"), fees.kind_of("159813"), fees.kind_of("600000")),
@@ -488,10 +425,10 @@ check("做T规则数量 1000 元、可卖 2 万 → 按凯利加大（≥ 有效
 c = ap.size_and_ev(cand("t_high", "t_high_range_top", code="510300", price=1.0, qty=1000, avail=3000), dict(ctx(), auto=_a))
 check("做T按凯利放大但不超过可卖数量", c["qty"] <= 3000, True)
 check("load_auto：未启用 → None", ap.load_auto(PARAMS), None)
-check("clamp ±30% 与上下限", (cal_clamp := __import__("calibrate").clamp)(1.0, 2.0, 0.2, 1.2, 30), 1.2)
+check("clamp ±30% 与上下限", (cal_clamp := __import__("fw.engine.calibrate", fromlist=["x"]).clamp)(1.0, 2.0, 0.2, 1.2, 30), 1.2)
 check("clamp 下限", cal_clamp(1.0, 0.1, 0.8, 2.0, 30), 0.8)
 check("clamp 目标在范围内", cal_clamp(1.0, 1.1, 0.2, 2.0, 30), 1.1)
-_cal = __import__("calibrate")
+_cal = __import__("fw.engine.calibrate", fromlist=["x"])
 _day = {"next_close": 10.0, "next_bars": [{"h": 10, "l": 10}], "bars": [],
         "fut_days": [{"high": 10.2, "close": 10.1}, {"high": 10.31, "close": 10.2}] + [{"high": 10.0, "close": 9.9}] * 3}
 _c = {"price": 10.0, "rule": "watch_dip_support", "side": 1, "metrics": {}}
@@ -635,7 +572,7 @@ print("\n== 8. ETF 长线评估（etf_value：指数估值法） ==")
 import datetime
 import math
 
-import etf_value as etfv
+from fw.engine import etf_value as etfv
 
 
 def _idx(years, e_fn, pe_fn, end="20261104"):
@@ -691,7 +628,7 @@ cv.plan_actions(_rows, 460000, 200000, PARAMS)
 check("plan_actions：ETF 买入区但溢价过高 → 数量 0", (_rows["159659"]["qty"], "溢价" in _rows["159659"]["action"]), (0, True))
 
 print("\n== 9. 行业景气（industry_heat / 长线仓分档） ==")
-import industry_heat as ih
+from fw.engine import industry_heat as ih
 
 check("百分位：最高 100、最低 0、缺失 0", ih.pct_rank({"a": 1, "b": 2, "c": 3, "d": None}), {"a": 0.0, "b": 50.0, "c": 100.0, "d": 0.0})
 _ic = ih.cfg_of({"industry": {"hot_min_score": 55, "cold_max_score": 30, "min_members": 5}})   # 4 个行业样本：门槛取 55
@@ -758,7 +695,7 @@ cv.load_core = _lc
 check("status：盘前重新分区沿用行业买入线（低景气 35% 空间不进买入区）", sorted(x["code"] for x in _sx["items"]), ["N2"])
 
 print("\n== 10. 政策信号（policy_signal：快速衰减的政策加分） ==")
-import policy_signal as ps
+from fw.engine import policy_signal as ps
 _pc = ps.cfg_of({"policy": {"half_life_days": {"presser": 10}}})
 check("cfg_of：未配置项用默认（max 10、讲话半衰期 5 天）", (_pc["max_points"], _pc["half_life_days"]["speech"]), (10, 5))
 _e = {"id": "e1", "date": "2026-11-03", "type": "presser", "title": "t", "industries": {"甲": {"s": 3}, "乙": {"s": -1}},
@@ -808,6 +745,7 @@ check("roles_of：「目标价前不减仓」不分配减仓", se.roles_of({"sta
 check("roles_of：否定之外仍有减仓词 → 保留减仓", se.roles_of({"stance": "目标价前不减仓，跌破 MA60 逢反弹减", "code": "x"}, _rp), {"reduce"})
 check("roles_of：分批加仓 + 不减仓 → 只有加仓", se.roles_of({"stance": "买入区分批加仓；目标价前不减仓", "code": "x"}, _rp), {"add"})
 
+cv.load_core = _REAL_LOAD_CORE   # 本脚本在导入时运行：恢复全局补丁，避免影响后续测试模块
 print()
 if FAILED:
     print(f"❌ {len(FAILED)} 项失败：{FAILED}")

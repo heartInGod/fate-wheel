@@ -1,4 +1,4 @@
-"""L1 采集：调用 src/datasources/ 的接口 → 规范化 → schema 校验 → 落盘 data/daily/<日>/。
+"""L1 采集：调用 fw.sources 的接口 → 规范化 → schema 校验 → 落盘 data/daily/<日>/。
 
 只取数、不做判断。接口函数原样复用（限速、熔断、回退都在 _http.py 里）。
 
@@ -48,7 +48,7 @@ def _safe(errors, label, fn, *a, **kw):
 
 def _log():
     try:
-        import logroll
+        from fw.util import logroll
         return logroll.logger("fw.collect")
     except Exception:  # noqa: BLE001
         import logging
@@ -57,7 +57,7 @@ def _log():
 
 def archive_dirs() -> dict:
     """影子期把公告/资料档案重定向到独立目录（首次从线上目录复制一份作为起点）。"""
-    from datasources import archive
+    from fw.sources import archive
     if not C.is_shadow():
         return {"announcements": archive.ANN_DIR, "profiles": archive.PROFILE_DIR}
     base = os.path.join(C.abspath(C.system_config()["shadow_dir"]), "archive")
@@ -78,7 +78,7 @@ def archive_dirs() -> dict:
 
 def _holdings_and_watch():
     from fw.store import ledger
-    from datasources import watchlist as wl
+    from fw.sources import watchlist as wl
     hs = ledger.holdings_rows(derive=True)
     held = {h["code"] for h in hs}
     watch = [w for w in (wl.watchlist() or []) if w["code"] not in held]
@@ -111,7 +111,7 @@ def _kind(h):
 # ---------------------------------------------------------------- 盘前：隔夜
 
 def collect_overnight(trade_date, job_run_id=None) -> dict:
-    from datasources import commodity, market_pulse, news, quotes, thesis as th
+    from fw.sources import commodity, market_pulse, news, quotes, thesis as th
     pack = DailyPack(trade_date, job_run_id)
     errors = []
     ms = _safe(errors, "market_status", quotes.market_status)
@@ -175,7 +175,7 @@ def _news_md(title, items):
 # ---------------------------------------------------------------- 盘前：档案
 
 def sync_archives(trade_date, job_run_id=None) -> dict:
-    from datasources import archive
+    from fw.sources import archive
     dirs = archive_dirs()
     pack = DailyPack(trade_date, job_run_id)
     errors = []
@@ -200,9 +200,9 @@ def sync_archives(trade_date, job_run_id=None) -> dict:
 # ---------------------------------------------------------------- 盘前：主数据
 
 def collect_main(trade_date, job_run_id=None) -> dict:
-    from datasources import capital, fund, market_flow, market_pulse, news, quotes, thesis as th
-    from datasources import watchlist as wl
-    from datasources.holdings import merge_position
+    from fw.sources import capital, fund, market_flow, market_pulse, news, quotes, thesis as th
+    from fw.sources import watchlist as wl
+    from fw.sources.holdings import merge_position
     from fw.store import ledger
     archive_dirs()
     pack = DailyPack(trade_date, job_run_id)
@@ -317,7 +317,7 @@ def collect_main(trade_date, job_run_id=None) -> dict:
 
 def collect_intraday(trade_date, slot, job_run_id=None) -> dict:
     """盘中时点：复用 snapshot(mode=intraday)；影子期不写线上 cache/snapshot_*.json。"""
-    from datasources import snapshot as S
+    from fw.sources import snapshot as S
     archive_dirs()
     pack = DailyPack(trade_date, job_run_id)
     saved = S._cache
@@ -343,7 +343,7 @@ def intraday_snapshot(trade_date, slot) -> dict | None:
 
 def assemble_snapshot(trade_date) -> dict:
     """data/daily/<日>/ → 旧 snapshot(mode=premarket) 结构（供 signals_engine / core_value 等复用）。"""
-    from datasources.holdings import merge_position
+    from fw.sources.holdings import merge_position
     pack = DailyPack(trade_date)
     idx = pack.read("market/indices.json") or {}
     acc = (pack.read("account.json") or {}).get("account") or {}
@@ -396,7 +396,7 @@ def assemble_snapshot(trade_date) -> dict:
 
 
 def _recent_ann(code, days):
-    from datasources import archive
+    from fw.sources import archive
     archive_dirs()
     try:
         return archive.read_announcements(code, days)

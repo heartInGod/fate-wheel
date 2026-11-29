@@ -34,7 +34,7 @@ def _clip_text(s: str, n: int):
 # ---------------------------------------------------------------- 实现（ctx 提供 trade_date / slot）
 
 def _read_announcement(ctx, code, days=30):
-    from datasources import archive
+    from fw.sources import archive
     from fw.collectors import archive_dirs
     archive_dirs()
     rows = archive.read_announcements(code, int(days))
@@ -44,7 +44,7 @@ def _read_announcement(ctx, code, days=30):
 
 
 def _read_profile(ctx, code):
-    from datasources import archive
+    from fw.sources import archive
     from fw.collectors import archive_dirs
     dirs = archive_dirs()
     path = os.path.join(dirs["profiles"], f"{archive.file_key(code)}.md")
@@ -55,7 +55,7 @@ def _read_profile(ctx, code):
 
 
 def _get_kline(ctx, code, n=60):
-    from datasources import quotes
+    from fw.sources import quotes
     rows, at = quotes.cached_kline(code)
     if not rows:
         return f"{code} 没有本地 K 线缓存（不联网补抓）"

@@ -1,12 +1,12 @@
 # fate-wheel 重构技术方案：后台独立运行的 Agent 系统
 
-> 版本：v0.4.1（草案） · 日期：2026-11-27 · 状态：待评审
+> 版本：v0.5 · 日期：2026-11-28 · 状态：已实施（P0–P5、P7 切换完成；P5b 前端未做）
 > 范围：数据获取、数据计算、日志、LLM 调用、调度、存储六部分的目标架构与迁移路径。
-> 本文只给方案，不改任何现有代码与数据。
 > v0.2：联网检索确定为 `research_digest` 作业经 `mcode exec` 完成（第 5.6 节），补充验证记录（附录 C）。
 > v0.3：编排框架确定为 **Prefect 3**（自托管、SQLite），取代自写守护进程；重写第 3.3/3.4 节与第 6 节，更新日志、存储、模块映射、实施计划与风险，新增 Prefect 验证记录（附录 D）。
 > v0.4：新增第 10 节「前端（看板）重构」：现有看板改由本地服务 fw-web 提供数据，新增决策、运行状态页签与录入表单。
 > v0.4.1：确定组合风险预算一期**只提示、不裁剪**（不计入 `max_buy_qty`，改为 `advisory` 字段与校验标记），见第 3.1、3.2、5.5、9.2 节。
+> v0.5（2026-11-28）：已切换为 live（`config/system.json` mode=live），MiniMax 定时任务与 Windows 计划任务已停用；旧代码按依赖闭包迁入 `src/fw/`（sources / engine / tools / util），旧调度（syssched、catchup、collect_snapshot、MiniMax prompts）及无引用模块已删除，`intraday_rules.md` 的规则部分并入 `docs/rules.md`，`DATA_SOURCES.md` 移到 `docs/data_sources.md`。下文的旧模块路径与迁移表保留为设计记录，实际路径以第 5.1 节末尾的「实现说明」为准。
 
 ### 决策摘要（截至 v0.4）
 
@@ -459,12 +459,11 @@ prompts/
   premarket.v1.md  intraday.v1.md  review.v1.md  weekly.v1.md  thesis.v1.md  system.v1.md
 ```
 
-> **实现说明（P0–P5 落地）**：新代码统一放在 `src/fw/` 包下，避免与现有裸模块名（`src/agent/`、`src/engine/` 等）冲突。实际路径对照：
-> `src/fw/llm/{config,client,functions,loop}.py`（usage 合并进 client 与 `src/fw/store/records.py`，schema 校验在 `src/fw/schema.py`，schema 文件由 `setup/agent_system/gen_schemas.py` 生成到 `schemas/`）；
-> `src/fw/agent/{context,validator,render,output,tasks,research}.py`（tasks 为单文件，含 premarket/intraday/review/weekly）；
-> `src/fw/store/{db,ledger,records}.py` 与 `src/fw/store/migrations/001_init.sql`；
-> `src/fw/{daily,collectors,compute,jobs,cli}.py`；`src/fw/flows/{common,flows,deployments}.py`。
-> 入口：`main.py store|ctl|flows|step ...`。本文其余位置出现的 `src/llm/`、`src/store/`、`src/flows/` 均按此对照理解。
+> **实现说明（v0.5 实际结构）**：全部代码在 `src/fw/` 包内，入口 `main.py`（WSL 包装命令 `fw`）。
+> `fw.sources`（数据接口）· `fw.engine`（规则引擎、估值、组合风险、evaluate、calibrate、signal_store）· `fw.collectors` / `fw.compute` / `fw.daily` / `fw.schema` ·
+> `fw.llm.{config,client,functions,loop}` · `fw.agent.{context,validator,render,output,tasks,research}` · `fw.flows.{common,flows,deployments}` ·
+> `fw.store.{db,ledger,records}` + `migrations/001_init.sql` · `fw.jobs` · `fw.cli` · `fw.notify` · `fw.dashboard` · `fw.tools.{record_op,thesis_cli}` · `fw.util.{logroll,datamul,experience_store}`。
+> schema 定义在 `setup/gen_schemas.py`，生成到 `schemas/`。本文其余位置出现的 `src/llm/`、`src/store/`、`src/flows/`、`src/core/` 等均按此对照理解。
 
 `config/llm.json` 示例：
 

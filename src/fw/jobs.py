@@ -64,13 +64,35 @@ def evaluate_advices(trade_date, slot="15:05") -> dict:
     return {"evaluated": len(rows), "groups": groups}
 
 
+def _calib_summary(out: str) -> str:
+    """calibrate 标准输出里「## 摘要（复盘消息用）」下面那一行。"""
+    lines = (out or "").splitlines()
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("## 摘要"):
+            for nxt in lines[i + 1:]:
+                if nxt.strip():
+                    return nxt.strip()
+    return ""
+
+
 def legacy_close(trade_date) -> dict:
-    """live：沿用旧评估与校准（syssched.run_close）；shadow：跳过（旧任务照常执行）。"""
+    """live：规则引擎的收盘评估 → 动态阈值校准 → 刷新看板（main.py evaluate / calibrate / dashboard）。
+    shadow：跳过（这三步会写 data/report/eval、rules_auto.json、看板数据）。"""
     if C.is_shadow():
-        return {"skipped": "影子期由旧任务执行 evaluate / calibrate"}
-    import syssched
-    rc, text = syssched.run_close(C.compact_date(trade_date))
-    return {"rc": rc, "tail": text[-800:]}
+        return {"skipped": "影子期不写 evaluate / calibrate / dashboard 产物"}
+    d = C.compact_date(trade_date)
+    res = {}
+    rc, out, err = _main(["evaluate", "--quiet", "--date", d], timeout=900)
+    res["evaluate"] = {"rc": rc, "tail": (out or err)[-500:]}
+    if "非交易日" in (out or ""):
+        res["calibrate"] = {"skipped": "非交易日"}
+    else:
+        rc2, out2, err2 = _main(["calibrate"], timeout=1800)
+        res["calibrate"] = {"rc": rc2, "summary": _calib_summary(out2), "tail": "" if rc2 == 0 else (err2 or out2)[-500:]}
+    rc3, out3, err3 = _main(["dashboard"], timeout=600)
+    res["dashboard"] = {"rc": rc3, "tail": "" if rc3 == 0 else (err3 or out3)[-300:]}
+    res["rc"] = max(int(v.get("rc") or 0) for v in res.values() if isinstance(v, dict))
+    return res
 
 
 def build_review_context(trade_date, task="review") -> dict:
@@ -106,7 +128,7 @@ def build_review_context(trade_date, task="review") -> dict:
         with open(files[-1], encoding="utf-8") as f:
             L += ["## [eval] 旧评估报告", f.read()[:4000], ""]
     try:
-        import experience_store as es
+        from fw.util import experience_store as es
         with open(es.current_path(), encoding="utf-8") as f:
             L += ["## [experience] 经验文档", f.read()[:5000], ""]
     except Exception:  # noqa: BLE001
@@ -165,7 +187,7 @@ def maintenance(today=None) -> dict:
             removed += 1
     out["backup_removed"] = removed
     try:
-        import logroll
+        from fw.util import logroll
         out["logs_removed"] = logroll.cleanup()
     except Exception as e:  # noqa: BLE001
         out["logs_removed"] = f"失败：{e}"

@@ -56,7 +56,7 @@ def is_trading_day(trade_date: str) -> tuple[bool, str]:
         return False, "节假日（config/holidays.json）"
     if trade_date == C.today_str():
         try:
-            from datasources import quotes
+            from fw.sources import quotes
             ms = quotes.market_status() or {}
             if ms.get("a_open_today") is False:
                 return False, "market_status：今日 A 股休市"
@@ -99,7 +99,7 @@ def deadline_guard(flow: str, trade_date: str | None = None, slot: str | None = 
 
 def sched_log(msg: str):
     try:
-        import logroll
+        from fw.util import logroll
         C.append_text(str(logroll.path("sched.log")), f"{C.now().strftime('%H:%M:%S')} {msg}\n")
     except Exception:  # noqa: BLE001
         pass

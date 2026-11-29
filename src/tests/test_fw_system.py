@@ -37,7 +37,7 @@ class StoreTest(TempEnv):
             self.assertEqual(conn.execute("select count(*) from schema_migrations").fetchone()[0], 1)
 
     def test_sqlite_mode_reads_same_as_csv_and_add_operation(self):
-        from datasources.holdings import holdings
+        from fw.sources.holdings import holdings
         from fw.store import db, ledger
         ledger.import_all(by="test")
         csv_rows = holdings(derive=False)

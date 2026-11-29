@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 import os as _os, sys as _sys
-_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path.insert(0, _root)
-_sys.path.insert(0, _os.path.join(_root, "common"))
-from paths import setup_sys_path as _ssp; _ssp()
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # src/
 """可用数量推导的单元测试：python3 test_ops.py"""
 import datetime
 import os
 import sys
 import tempfile
 
-from paths import setup_sys_path; setup_sys_path()
 
-from datasources import ops
+from fw.sources import ops
 
 D = datetime.date
 FAILED = []

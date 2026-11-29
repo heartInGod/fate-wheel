@@ -1,6 +1,6 @@
 {
-  "_comment": "fate-wheel 后台 Agent 系统配置（docs/refactor/agent_system_design.md）。mode=shadow 时不发通知、业务日志写 data/shadow/；切换时改为 live 并把 ledger_source 改为 sqlite。",
-  "mode": "shadow",
+  "_comment": "fate-wheel 运行配置（说明见 setup/README.md）。mode：live 正式运行 / shadow 并行验证（不发通知、日志写 data/shadow/、不写线上文件）。ledger_source：csv（CSV 为台账真源）/ sqlite（fw.db 为真源）。改 mode 后运行 fw flows deploy。",
+  "mode": "live",
   "ledger_source": "csv",
   "shadow_dir": "data/shadow",
   "daily_dir": "data/daily",

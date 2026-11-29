@@ -38,6 +38,10 @@ from fw import common as C  # noqa: E402
 
 VENV_PY = os.path.join(C.ROOT, ".venv", "bin", "python")
 
+# 命令行连正式 Prefect server（与 systemd 单元一致）；未设置时 Prefect 会起临时 server，查不到部署
+os.environ.setdefault("PREFECT_API_URL", C.system_config().get("prefect_api") or "http://127.0.0.1:4200/api")
+os.environ.setdefault("PREFECT_HOME", os.path.expanduser("~/.fate-wheel/prefect"))
+
 
 def _need_venv():
     """Prefect / jsonschema 只装在项目 .venv：系统 python3 调用时切到 .venv 重新执行。"""

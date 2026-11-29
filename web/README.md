@@ -30,11 +30,7 @@ python3 main.py dashboard fresh=true # 先联网重抓快照再聚合
 如果只生成了 JSON、没有 JS（例如旧版本数据），则需要本地 HTTP 服务，`fetch` 回退才会生效：
 
 ```bash
-# 方式一：安装过 fate 命令（setup.sh 会自动装）
-fate wheel        # 生成数据 + 打开看板
-fate serve        # 只启动本地 HTTP 服务（不生成、不打开浏览器）
-
-# 方式二：直接起服务
+fw dashboard      # 先生成数据
 cd 项目根目录
 python3 -m http.server 8765 --bind 127.0.0.1
 # 浏览器打开 http://localhost:8765/dashboard.html

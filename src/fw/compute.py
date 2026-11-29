@@ -42,11 +42,11 @@ def _round_lot(q, lot):
 
 
 def _engines():
-    import auto_params as ap
-    import core_value as cv
-    import signals_engine as se
-    import signal_store as st
-    from core import market_regime as mr
+    from fw.engine import auto_params as ap
+    from fw.engine import core_value as cv
+    from fw.engine import signals_engine as se
+    from fw.engine import signal_store as st
+    from fw.engine import market_regime as mr
     return ap, cv, se, st, mr
 
 
@@ -152,7 +152,7 @@ def core_items(core_status: dict, snap: dict, params: dict) -> list[dict]:
         if rbc:
             capacity = rbc.get("shadow_qty")
         elif max_buy and pr:
-            from core import portfolio_risk as PR
+            from fw.engine import portfolio_risk as PR
             capq = PR.buy_capacity(code, pr, price)
             capacity = _round_lot((capq.get("amount") or 0) / price, lot) if price else 0
         else:

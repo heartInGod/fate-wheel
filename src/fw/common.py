@@ -10,8 +10,9 @@ import json
 import os
 import tempfile
 
-import fw  # noqa: F401  确保 sys.path 已就绪
-from paths import ROOT
+# 项目根：src/fw/common.py 上溯三级。data/、logs/、cache/、config/ 都相对它
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SRC = os.path.join(ROOT, "src")
 
 try:
     from zoneinfo import ZoneInfo

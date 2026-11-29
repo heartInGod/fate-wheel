@@ -17,7 +17,7 @@ import os
 from fw import common as C
 from fw.store import db
 
-from datamul import data_path
+from fw.util.datamul import data_path
 
 HOLDINGS_CSV = data_path("holdings.csv")
 ACCOUNT_CSV = data_path("account.csv")
@@ -42,7 +42,7 @@ def _read_csv(path):
 
 
 def _norm(code_raw):
-    from datasources._http import normalize
+    from fw.sources._http import normalize
     try:
         n = normalize(code_raw)
         return n["code"], n["market"]
@@ -62,7 +62,7 @@ def _kind(market_type, code, market):
 
 
 def _t_plus(market_type, code):
-    from datasources import ops
+    from fw.sources import ops
     return 0 if ops._is_t0({"type": market_type, "code": code}) else 1
 
 
@@ -139,7 +139,7 @@ def import_operations(conn, by="import"):
     """按内容做多重集合同步：CSV 里某内容出现 k 次、库里已有 m 次，则补插 k-m 行（同价同量成交两次也能保留）。
     库里有而 CSV 已没有的行（人工更正过的旧行）不删，作为 stale 返回，由对账报告列出。"""
     from collections import Counter
-    from datasources import ops as O
+    from fw.sources import ops as O
     have = Counter(_op_key(o) for o in db.rows(conn, "SELECT * FROM operations WHERE source='csv'"))
     want, added = Counter(), 0
     for r in _read_csv(OPERATIONS_CSV):
@@ -269,7 +269,7 @@ def import_all(conn=None, by="import", signal_days: int | None = None) -> dict:
 def holdings_rows(conn=None, derive=True, today=None) -> list[dict]:
     if ledger_source() != "sqlite":
         import os as _os
-        from datasources.holdings import holdings
+        from fw.sources.holdings import holdings
         _os.environ["FW_LEDGER_FORCE_CSV"] = "1"   # 防止 datasources.holdings 的钩子反过来调用本函数
         try:
             return holdings(derive=derive)
@@ -286,7 +286,7 @@ def holdings_rows(conn=None, derive=True, today=None) -> list[dict]:
                          "base_date": dt.date.fromisoformat(r["base_date"]) if r["base_date"] else None})
         if not derive:
             return rows
-        from datasources import ops as O
+        from fw.sources import ops as O
         ops = [{"code": o["code"], "date": dt.date.fromisoformat(o["trade_date"]), "side": o["side"], "qty": o["qty"],
                 "op": o["op_text"], "price": o["price"], "name": o["name"], "raw": o}
                for o in db.rows(conn, "SELECT * FROM operations")]
@@ -301,8 +301,8 @@ def holdings_rows(conn=None, derive=True, today=None) -> list[dict]:
 
 def account_row(conn=None) -> dict:
     if ledger_source() != "sqlite":
-        from datasources.holdings import ACCOUNT_CSV, _read_csv
-        from datasources._http import to_float
+        from fw.sources.holdings import ACCOUNT_CSV, _read_csv
+        from fw.sources._http import to_float
         rows = _read_csv(ACCOUNT_CSV)
         if not rows:
             return {}
