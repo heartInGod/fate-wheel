@@ -593,7 +593,7 @@ function coreView(){
 }
 
 /* ---------------- router ---------------- */
-function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops','settings'].includes(tab)?tab:'overview',code:arg,arg}}
+function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops','service','settings'].includes(tab)?tab:'overview',code:arg,arg}}
 function render(soft){
   const r=currentRoute();
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.tab===r.tab));
@@ -605,10 +605,19 @@ function render(soft){
   else if(r.tab==='core')coreView();
   else if(r.tab==='logs'){if(soft)return;logsView(r.arg)}
   else if(r.tab==='ops'){if(soft)return;opsView()}
+  else if(r.tab==='service'){if(soft)return;window.FW_SERVICE($('#view'))}
   else if(r.tab==='settings'){if(soft)return;window.FW_SETTINGS($('#view'),r.arg)}
   if(soft)window.scrollTo(0,y);
 }
-window.addEventListener('hashchange',()=>{render(false);window.scrollTo(0,0)});
+let lastRoute=location.hash;
+window.addEventListener('hashchange',()=>{
+  const prev=(lastRoute.slice(1)||'overview').split('/')[0],tab=currentRoute().tab;
+  if(prev==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
+    history.replaceState(null,'',lastRoute);return}
+  lastRoute=location.hash;
+  render(false);
+  if(tab!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期）不跳回顶部
+});
 $('#btnRefresh').onclick=()=>refreshLive();
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
 $('#foot').innerHTML=`数据生成于 ${esc(D.generated_at)} · 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;

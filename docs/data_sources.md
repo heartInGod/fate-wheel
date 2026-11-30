@@ -101,7 +101,7 @@
 
 - 生成：`fw console`（默认读 `cache/snapshot_latest.json`；加 `fresh=true` 先重跑一次盘中 snapshot）。输出数据文件 `data/derived/console.json` 及同内容的 `data/derived/console.js`（均含持仓隐私、已 gitignore）。前端根目录 `web/console.html` 优先用 `<script src>` 加载 JS；平时经网页服务 fw-web（http://127.0.0.1:8765/web/console.html，只监听本机）访问，fw-web 未运行时也可双击 `file://` 只读打开；仅当 JS 缺失且通过 HTTP 访问时回退 fetch JSON。
 - 收盘 flow 每天自动刷新一次数据；手动刷新用 `fw console`。
-- 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 自选股 / 长线 & 政策 / 分析日志 / 操作日志 / 系统配置（需 fw-web：编辑配置、触发 flow、重启服务，见 `setup/README.md`）。浏览器联网时每 30 秒从腾讯行情刷新实时价。
+- 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 自选股 / 长线 & 政策 / 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
 
 ## 可用数量（T+1 自动推导）

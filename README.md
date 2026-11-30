@@ -69,6 +69,6 @@ fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）；「系统配置」页签可编辑运行配置、规则参数、选股与信号配置，手动触发 flow、重启服务（说明见 `setup/README.md`「控制台网页服务」）。fw-web 未运行时也可双击 `web/console.html` 只读查看。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）；「系统配置」页签编辑运行配置、规则参数、选股与信号配置，「服务运维」页签手动触发 flow、重启服务（说明见 `setup/README.md`「控制台网页服务」）。fw-web 未运行时也可双击 `web/console.html` 只读查看。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。
