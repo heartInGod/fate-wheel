@@ -9,6 +9,6 @@
 3. market_view.summary：一段话说明隔夜外盘、市场宽度、资金面、国家队脉搏、政策快讯对今天的影响；regime_ack 写你认可的市场状态。
 4. thesis_updates / stance_updates：逐股阶段的草稿可保留、修改或删除；只有证据足以核实时才写，写明证据和日期。
 5. log_markdown：盘前分析正文（市场、逐只要点、执行计划进度、今日关注），会追加进业务日志。
-6. notify.send：有可执行的 buy/sell/t_pair 时为 true（系统只在有可执行动作时才发通知）。
+6. notify.send：有可执行的 buy/sell/t_pair 时为 true。盘前 / 盘中是否发飞书由系统决定：有操作建议或持仓 / 大盘信号变化才发，正文只含一句结论、信号变化与操作建议；完整分析写进日志，market_view.summary 第一句要能单独当结论读。
 
 {{CONTEXT_NOTE}}

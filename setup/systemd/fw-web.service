@@ -1,0 +1,19 @@
+[Unit]
+Description=fate-wheel 控制台网页服务（127.0.0.1:8765：控制台、系统配置、手动触发 flow、重启服务）
+After=network.target fw-prefect-server.service
+
+[Service]
+Type=simple
+User=fox
+WorkingDirectory=/home/fox/projects/fate-wheel
+Environment=PREFECT_HOME=/home/fox/.fate-wheel/prefect
+Environment=PREFECT_API_URL=http://127.0.0.1:4200/api
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/fox/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/fox/projects/fate-wheel/.venv/bin/python main.py web
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

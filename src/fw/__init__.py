@@ -10,7 +10,7 @@
   fw.llm         直接调用模型 API；fw/turn JSON 循环；只读函数注册表
   fw.agent       上下文包、校验器、渲染、决策任务、联网检索作业
   fw.flows       Prefect 3 编排（flow + deployments）
-  fw.notify      通知出口（飞书 / 微信）    fw.console    控制台数据（web/console.html）
+  fw.notify      通知出口（飞书 / 微信）    fw.console    控制台数据（经 fw-web /api/console/* 提供）
   fw.tools       台账录入工具（record_op 记成交、thesis_cli 维护前提）
   fw.util        日志滚动、数据归档路径、经验文档
 

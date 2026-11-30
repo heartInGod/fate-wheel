@@ -19,7 +19,12 @@ def _zone(z):
     return f"{_n(min(z))}~{_n(max(z))}" if z else "-"
 
 
-def action_line(a, fee_hint=True) -> str:
+def _cut(s, n):
+    s = str(s or "")
+    return s if n is None or len(s) <= n else s[:n] + "…"
+
+
+def action_line(a, fee_hint=True, reason_max=None) -> str:
     s = f"{ICON.get(a['action'], a['action'])} {a.get('name') or ''} {a['code']}"
     if a["action"] == "t_pair":
         zl, bl = a.get("zone") or [], a.get("back_zone") or []
@@ -31,7 +36,7 @@ def action_line(a, fee_hint=True) -> str:
         mid = sum(a["zone"]) / 2 if a.get("zone") else None
         if mid:
             s += f"（约 {mid * (a.get('qty') or 0):,.0f} 元）"
-    s += f"｜{a.get('reason') or ''}"
+    s += f"｜{_cut(a.get('reason'), reason_max)}"
     if a.get("validation") == "clipped" and a.get("validation_note"):
         s += f"（校验：{a['validation_note']}）"
     if "risk_over_budget" in (a.get("flags") or []):
@@ -39,7 +44,11 @@ def action_line(a, fee_hint=True) -> str:
     return s
 
 
-def notify_text(task, trade_date, slot, decision, actions, *, late=False, degraded=(), shadow=False) -> str:
+NOTIFY_CHANGES_MAX = 8
+
+
+def notify_text(task, trade_date, slot, decision, actions, *, changes=(), late=False, degraded=(), shadow=False) -> str:
+    """飞书正文只放精简结论：一句话判断 + 信号变化 + 操作建议（完整分析与全部信号见业务日志）。"""
     head = f"【{TITLE.get(task, task)} {trade_date[5:]}{' ' + slot if slot and task == 'intraday' else ''}】"
     if late:
         head += "（延迟）"
@@ -48,26 +57,24 @@ def notify_text(task, trade_date, slot, decision, actions, *, late=False, degrad
     lines = [head]
     mv = (decision.get("market_view") or {}).get("summary")
     if mv:
-        lines.append(mv[:160] + ("…" if len(mv) > 160 else ""))
+        lines.append(_cut(mv, 80))
+    if changes:
+        lines.append("信号变化：")
+        lines += [f"· {c['name']} {c['lens']}：{c['change']}｜{_cut(c['summary'], 50)}" for c in changes[:NOTIFY_CHANGES_MAX]]
+        if len(changes) > NOTIFY_CHANGES_MAX:
+            lines.append(f"· 另有 {len(changes) - NOTIFY_CHANGES_MAX} 项，见日志")
     acts = [a for a in actions if a["validation"] != "rejected" and a["action"] in ACTIONABLE]
-    rest = [a for a in actions if a["validation"] != "rejected" and a["action"] not in ACTIONABLE]
-    if acts:
-        lines += [action_line(a) for a in acts]
-    elif task in ("premarket", "intraday"):
-        lines.append("今日无交易计划。" if task == "premarket" else "本时点无可执行操作。")
-    if rest and task == "premarket":
-        groups = {}
-        for a in rest:
-            groups.setdefault(a["action"], []).append(a.get("name") or a["code"])
-        lines.append("；".join(f"{ICON[k]}：{'、'.join(v)}" for k, v in groups.items()))
+    if acts or task in ("premarket", "intraday"):
+        lines.append("操作建议：" if acts else "操作建议：无")
+        lines += ["· " + action_line(a, reason_max=60) for a in acts]
     if degraded:
-        lines.append("数据降级：" + "、".join(degraded)[:120])
+        lines.append("数据降级：" + _cut("、".join(degraded), 80))
     lines.append("仅供参考，不构成投资建议")
     return "\n".join(lines)
 
 
 def log_section(task, trade_date, slot, decision, result, *, late=False, degraded=(), llm=None, notify_status=None,
-                shadow=False) -> str:
+                shadow=False, signals_md=()) -> str:
     hm = C.now().strftime("%H:%M")
     name = {"premarket": "盘前分析", "intraday": "盘中分析", "review": "收盘复盘", "weekly": "周报"}.get(task, task)
     L = [f"\n## {slot or hm} {name}（新系统{'·影子' if shadow else ''}{'·延迟' if late else ''}）", ""]
@@ -98,6 +105,8 @@ def log_section(task, trade_date, slot, decision, result, *, late=False, degrade
             L.append(f"- 未执行的更新：{u.get('code')} {u.get('premise_id') or ''}（{u.get('reason')}）")
         if decision.get("log_markdown"):
             L += ["", decision["log_markdown"].strip(), ""]
+    if signals_md:
+        L += list(signals_md) + [""]
     if degraded:
         L.append(f"- 数据降级：{'、'.join(degraded)}")
     if llm and llm.get("stages"):

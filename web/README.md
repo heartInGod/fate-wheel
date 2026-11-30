@@ -1,34 +1,34 @@
 # web/ · 控制台
 
-纯静态页面，无构建步骤：
+纯静态页面 + 原生 JS，无构建步骤，由网页服务 fw-web（`src/fw/webapp.py`，http://localhost:8765）提供：
 
-- `console.html`：页面骨架，引用同目录的 `style.css`、`app.js` 和数据文件 `../data/derived/console.js`。
-- `app.js`：页面逻辑（原生 JS）。`style.css`：样式。
-- 数据由 Python 侧 `fw console`（`src/fw/console.py`）聚合生成，写到 `data/derived/`：
-  - `console.js`：把数据赋给 `window.FW_CONSOLE_DATA`，用 `<script src>` 加载，`file://` 下也能读到；
-  - `console.json`：同一份数据，通过 HTTP 访问且 JS 缺失时 `fetch` 回退使用。
-  - 两份都含账户 / 持仓隐私数据，`data/` 整体不入库，随时可再生成。
+- `console.html`：页面骨架，引用同目录的 `style.css`、`app.js`、`settings.js`。
+- `app.js`：持仓总览 / 个股详情 / 自选股 / 长线 & 政策 / 分析日志 / 操作日志。
+- `settings.js`：服务运维（触发 flow、重启服务）与系统配置（编辑配置文件）。
 
-估值分区、政策分、长线建议、归属判断、日志解析等计算全部在 Python 侧完成，前端只负责展示。
+## 数据
 
-## 生成数据
+前端不读任何本地文件，全部经 HTTP 接口向后端取数；后端每次请求现读台账、`data/fw.db`、缓存与日志（`src/fw/console.py`，只读本地、不联网，每个页签几十毫秒）：
 
-```bash
-fw console              # 用现有缓存聚合（约 1~3 秒）
-fw console fresh=true   # 先联网重抓一次盘中快照再聚合
-```
+| 接口 | 内容 |
+|---|---|
+| `GET /api/console/portfolio` | 账户、行情快照、大盘脉搏、两仓、持仓（日 K / 资料 / 公告 / 前提）、候选区 |
+| `GET /api/console/watch` | 自选股 |
+| `GET /api/console/core` | 长线 & 政策（core_auto.json + 最新政策报告） |
+| `GET /api/console/logs` | 分析日志与提醒 |
+| `GET /api/console/operations` | 成交记录 |
 
-收盘 flow（工作日 15:05）会自动运行一次。
+每个响应带 ETag。页面启动时取全部页签；之后切换页签、点「刷新」、以及每分钟一次，带 `If-None-Match` 重新请求当前页签用到的数据，后端返回 304 就不重画。估值分区、政策分、归属判断、日志解析等计算全部在 Python 侧完成，前端只负责展示。
 
 ## 打开
 
-直接双击 `web/console.html` 即可（`file://`）。也可以起本地服务，**必须从项目根目录启动**，`../data/derived/` 的相对路径才能解析：
-
 ```bash
-python3 -m http.server 8765 --bind 127.0.0.1
-# 浏览器打开 http://localhost:8765/web/console.html
+fw start   # 启动服务（含 fw-web）
+fw view    # 用默认浏览器打开 http://localhost:8765/web/console.html
 ```
+
+不经网页服务直接双击 html 只显示提示（没有数据）。
 
 ## 页面功能
 
-顶部 6 个标签页：持仓总览、个股详情、自选股、长线 & 政策、分析日志、操作日志。页面加载后每 30 秒拉取一次腾讯财经实时行情刷新价格（外链 JSONP，与本地数据加载相互独立）。
+顶部 8 个标签页：持仓总览、个股详情、自选股、长线 & 政策、分析日志、操作日志、服务运维、系统配置。页面加载后每 30 秒拉取一次腾讯财经实时行情刷新价格（外链 JSONP，与后端数据接口相互独立）。

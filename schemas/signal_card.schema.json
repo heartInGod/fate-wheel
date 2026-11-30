@@ -96,6 +96,21 @@
     "string",
     "null"
    ]
+  },
+  "prev_direction": {
+   "enum": [
+    "positive",
+    "negative",
+    "neutral",
+    null
+   ]
+  },
+  "change": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "信号变化：新事件 / 方向翻转；null 表示没有值得通知的变化"
   }
  }
 }

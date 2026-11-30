@@ -6,8 +6,10 @@
 ## 运行环境
 
 - 项目在 WSL：`/home/fox/projects/fate-wheel`；Windows 侧映射 `W:\home\fox\projects\fate-wheel`。
-- 命令一律用包装命令 `fw <子命令>`（= 项目 `.venv` 下的 `python main.py <子命令>`，由 `setup/install.sh` 安装到 `~/.local/bin/fw`；同时装有等价的 `fate-wheel`）。服务启停与控制台：`fate-wheel start|stop|view`。
+- 命令一律用包装命令 `fw <子命令>`（= 项目 `.venv` 下的 `python main.py <子命令>`，由 `setup/install.sh` 安装到 `~/.local/bin/fw`）。服务启停与控制台：`fw start|stop|view`。
 - 后台由 Prefect 调度：systemd 服务 `fw-prefect-server`、`fw-prefect-worker`；状态看 `fw ctl status` 或 http://127.0.0.1:4200。
+  控制台网页服务 `fw-web`（`src/fw/webapp.py`，http://127.0.0.1:8765）供人改配置、触发 flow；Agent 改配置仍按下方「数据与文件约束」直接改文件。
+- 盘中（9:15–15:05）不要重启 worker（`fw start`、`setup/install.sh --systemd`、systemctl restart 都算）：会中断正在运行的时点。
 - Windows 侧调用 WSL：`wsl.exe -e bash -lc '<命令>'`；开头的 `Failed to translate ...` 是噪音。复杂命令先写成脚本文件再执行。
 - 文件读写用相对工作目录的**相对路径**（`data/report/x.md`）；`W:\...` 绝对路径会被工具拒绝。
 

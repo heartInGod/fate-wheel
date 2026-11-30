@@ -76,10 +76,10 @@ def _calib_summary(out: str) -> str:
 
 
 def legacy_close(trade_date) -> dict:
-    """live：规则引擎的收盘评估 → 动态阈值校准 → 刷新控制台数据（fw evaluate / calibrate / console）。
-    shadow：跳过（这三步会写 data/report/eval、rules_auto.json、看板数据）。"""
+    """live：规则引擎的收盘评估 → 动态阈值校准（fw evaluate / calibrate）。
+    shadow：跳过（这两步会写 data/report/eval、rules_auto.json）。"""
     if C.is_shadow():
-        return {"skipped": "影子期不写 evaluate / calibrate / console 产物"}
+        return {"skipped": "影子期不写 evaluate / calibrate 产物"}
     d = C.compact_date(trade_date)
     res = {}
     rc, out, err = _main(["evaluate", "--quiet", "--date", d], timeout=900)
@@ -89,8 +89,6 @@ def legacy_close(trade_date) -> dict:
     else:
         rc2, out2, err2 = _main(["calibrate"], timeout=1800)
         res["calibrate"] = {"rc": rc2, "summary": _calib_summary(out2), "tail": "" if rc2 == 0 else (err2 or out2)[-500:]}
-    rc3, out3, err3 = _main(["console"], timeout=600)
-    res["console"] = {"rc": rc3, "tail": "" if rc3 == 0 else (err3 or out3)[-300:]}
     res["rc"] = max(int(v.get("rc") or 0) for v in res.values() if isinstance(v, dict))
     return res
 

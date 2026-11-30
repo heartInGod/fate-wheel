@@ -55,6 +55,7 @@ def make_ctx(trade_date, task, slot, pack: DailyPack | None = None) -> LZ.Ctx:
             snap.setdefault(k, pre.get(k))
         snap["sector_flow_in"] = snap.get("sector_flow_in") or pre.get("sector_flow_in")
         snap["sector_flow_out"] = snap.get("sector_flow_out") or pre.get("sector_flow_out")
+        snap["sector_flows"] = snap.get("sector_flows") or pre.get("sector_flows")
         snap.setdefault("generated_at", (snap.get("market") or {}).get("now"))
     reg = (pack.read(f"compute/regime_{tag}.json") if intraday else None) or pack.read("compute/regime.json") or {}
     if intraday and not reg.get("market_regime"):

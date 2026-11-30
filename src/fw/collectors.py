@@ -287,9 +287,13 @@ def collect_main(trade_date, job_run_id=None) -> dict:
                     _jsonable({"connect": _safe(ec, "connect_flow", capital.connect_flow)}), name="connect_flow",
                     sources=["eastmoney"], errors=ec)
     es = []
+    from fw.sources import sector_flow as SF
+    flows = _safe(es, "sector_flows", SF.summary)
+    es += [{"item": "sector_flows", "error": str(x)} for x in (flows or {}).get("errors") or []]
     pack.write_json("market/sector_flow.json", "sector_flow", _jsonable({
         "inflow": _safe(es, "sector_flow_in", capital.sector_flow, "industry", 5),
-        "outflow": _safe(es, "sector_flow_out", capital.sector_flow, "industry", 5, True)}),
+        "outflow": _safe(es, "sector_flow_out", capital.sector_flow, "industry", 5, True),
+        "flows": flows}),
         name="sector_flow", sources=["eastmoney", "sina"], errors=es)
     ep = []
     pulse = _safe(ep, "market_pulse", market_pulse.pulse)
@@ -394,7 +398,7 @@ def assemble_snapshot(trade_date) -> dict:
             "positions": positions, "watchlist": (pack.read("watchlist.json") or {}).get("rows") or [],
             "etf_premium": (pack.read("market/etf_premium.json") or {}).get("rows"),
             "connect_flow": (pack.read("market/connect_flow.json") or {}).get("connect"),
-            "sector_flow_in": sf.get("inflow"), "sector_flow_out": sf.get("outflow"),
+            "sector_flow_in": sf.get("inflow"), "sector_flow_out": sf.get("outflow"), "sector_flows": sf.get("flows"),
             "flash_news": news.get("flash"), "policy_news": news.get("policy"),
             "market_pulse": mp, "market_flow": pack.read("market/breadth.json"),
             "errors": errs + env_errs, "generated_at": pack.manifest().get("updated_at"),

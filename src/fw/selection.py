@@ -1,7 +1,9 @@
 """周度选股的计算层（watchlist_selection_design.md 第 2、3 节）：候选池 → 选股信号卡 → 信息压缩。不做选股决策。
 
 build_universe()   全市场 → screen_base（规模 / 可得性）→ 加自定义池 → 排除持仓 → select/universe.json
-compute_signals()  批量日 K（截至业务日期）→ 日 K 相关过滤（上市天数、近 20 日涨幅）→ 每只候选的 select.* 信号卡
+compute_signals()  批量日 K（截至业务日期，约 6 个月）→ 日 K 相关过滤（上市天数、近 20 日涨幅）
+                   → 四类选股线索（fw.selection_themes：强势行业优质股 / 超跌优质股 / 新情绪 / 新政策利好；
+                     only_themed 时一类都不命中的不进初筛）→ 每只候选的 select.* 信号卡
 drill()            模型初筛选中的标的才取资金流 / 两融 / 公告 / 资料（选股初筛由模型决定，系统不按分数截断）
 数据写进业务日期（上一交易日）的数据包 data/daily/<交易日>/select/。
 """
@@ -11,6 +13,7 @@ import os
 import statistics
 
 from fw import common as C
+from fw import selection_themes as TH
 from fw.daily import DailyPack
 from fw.signals import compress as CP
 from fw.signals import lenses as LZ
@@ -90,8 +93,10 @@ def kline_metrics(rows) -> dict | None:
         mdd = min(mdd, x / peak - 1)
     ma20 = sum(closes[-20:]) / 20
     ma60 = sum(closes[-60:]) / 60 if len(closes) >= 60 else None
+    v60 = vols[-65:-5]
     return {"date": rows[-1].get("date"), "close": last, "bars": len(closes),
-            "weekly_return_pct": chg(5), "return_4w_pct": chg(20), "return_60d_pct": chg(60),
+            "weekly_return_pct": chg(5), "return_4w_pct": chg(20), "return_60d_pct": chg(60), "return_120d_pct": chg(120),
+            "vol_ratio_5_60": round((sum(vols[-5:]) / 5) / (sum(v60) / len(v60)), 2) if v60 and sum(v60) else None,
             "position_pct_from_high": round((last / h60 - 1) * 100, 1) if h60 else None,
             "position_in_60d_range_pct": round((last - l60) / (h60 - l60) * 100, 1) if h60 > l60 else None,
             "drop_from_120d_high_pct": round((last / h120 - 1) * 100, 1) if h120 else None,
@@ -109,10 +114,12 @@ def _clip01(x):
     return max(0.0, min(1.0, x))
 
 
-def lens_cards(code, name, u: dict, m: dict, as_of, sector: dict, drill_data: dict | None) -> dict:
-    """一只候选的 select.* 信号卡（lid → card）。"""
+def lens_cards(code, name, u: dict, m: dict, as_of, sector: dict, drill_data: dict | None, extra: dict | None = None) -> dict:
+    """一只候选的 select.* 信号卡（lid → card）。extra：{industry, fin, themes}（selection_themes.apply 的结果）。"""
     lid_ok = {e["id"] for e in RG.entries("select")}
     out = {}
+    ex = extra or {}
+    fin = ex.get("fin") or {}
 
     def put(lid, st, direction, summary, facts):
         if lid in lid_ok:
@@ -138,9 +145,16 @@ def lens_cards(code, name, u: dict, m: dict, as_of, sector: dict, drill_data: di
         flags.append("PE TTM 为负或缺失，估值锚失效")
     elif pe > 100:
         flags.append(f"PE TTM {pe:g}× 偏高，估值锚弱")
+    fin_txt = (f"；{fin['period'][:7]} 累计净利 {fin.get('np_yi')} 亿（同比 {fin.get('np_yoy')}%），营收同比 {fin.get('rev_yoy')}%"
+               if fin else "；季报：接口不可用或无数据")
     put("select.valuation", 0.6 if flags else 0.3, "negative" if flags else "neutral",
-        f"PE TTM {pe}，PB {pb}，总市值 {round((u.get('total_mv') or 0) / 1e8)} 亿" + (f"；{'；'.join(flags)}" if flags else ""),
-        {"pe_ttm": pe, "pb": pb, "total_mv_yi": round((u.get("total_mv") or 0) / 1e8, 1), "risk_flags": flags})
+        f"PE TTM {pe}，PB {pb}，总市值 {round((u.get('total_mv') or 0) / 1e8)} 亿" + fin_txt + (f"；{'；'.join(flags)}" if flags else ""),
+        {"pe_ttm": pe, "pb": pb, "total_mv_yi": round((u.get("total_mv") or 0) / 1e8, 1), "risk_flags": flags,
+         "np_yi": fin.get("np_yi"), "np_yoy_pct": fin.get("np_yoy"), "rev_yoy_pct": fin.get("rev_yoy"), "report_period": fin.get("period")})
+    th = ex.get("themes") or []
+    put("select.theme", _clip01(0.3 + 0.2 * len(th)) if th else 0.1, "positive" if th else "neutral",
+        "；".join(f"【{t['label']}】{t['why']}" for t in th) or "四类线索均未命中（自定义池）",
+        {"themes": [t["id"] for t in th], "details": th})
     ind = u.get("industry")
     srank = sector.get("rank", {}).get(ind)
     put("select.sector", _clip01(1 - (srank or sector.get("n", 1)) / max(sector.get("n", 1), 1) + 0.1) if srank else 0.1,
@@ -232,15 +246,27 @@ def compute_signals(trade_date, universe: dict, job_run_id=None, state_file=None
             continue
         metrics[code] = m
     rejected += [{"code": k, "reason": f"日K不可用：{v[:80]}"} for k, v in kb["errors"].items()]
-    sector = sector_stats(metrics, rows)
-    cards = {code: candidate_card(code, rows[code], m, trade_date, sector, None) for code, m in metrics.items()}
+    errs = []
+    tctx = TH.apply(metrics, rows, c, errs, today=C.norm_date(trade_date))
+    extra = tctx.pop("extra")
+    rows_i = {k: {**rows[k], "industry": (extra.get(k) or {}).get("industry") or rows[k].get("industry")} for k in rows}
+    sector = sector_stats(metrics, rows_i)
+    if tctx["cfg"].get("only_themed"):
+        for code in [k for k in metrics if not extra[k]["themes"] and not rows[k].get("pool")]:
+            rejected.append({"code": code, "reason": "四类选股线索均未命中"})
+            metrics.pop(code)
+    cards = {code: candidate_card(code, rows[code], m, trade_date, sector, None, extra.get(code)) for code, m in metrics.items()}
     _compress(cards, trade_date, state_file)
+    tctx["errors"] = errs
     return {"cards": cards, "rejected": rejected, "metrics": metrics, "sector": sector,
+            "extra": {k: extra[k] for k in metrics}, "theme_ctx": tctx,
             "kline": {"fetched": len(kb["rows"]) - kb["from_cache"], "from_cache": kb["from_cache"], "errors": len(kb["errors"])}}
 
 
-def candidate_card(code, u, m, trade_date, sector, drill_data) -> dict:
-    lc = lens_cards(code, u.get("name"), u, m, trade_date, sector, drill_data)
+def candidate_card(code, u, m, trade_date, sector, drill_data, extra: dict | None = None) -> dict:
+    if extra and extra.get("industry"):
+        u = {**u, "industry": extra["industry"]}
+    lc = lens_cards(code, u.get("name"), u, m, trade_date, sector, drill_data, extra)
     flags = (lc.get("select.valuation") or {}).get("facts", {}).get("risk_flags") or []
     ff = (lc.get("select.fund_flow") or {}).get("facts") or {}
     return {"id": f"select.{code}.{C.compact_date(trade_date)}", "code": code, "name": u.get("name") or code,
@@ -250,7 +276,7 @@ def candidate_card(code, u, m, trade_date, sector, drill_data) -> dict:
             "position_pct_from_high": m.get("position_pct_from_high"), "turnover_ratio_vs_ma20": m.get("turnover_ratio_vs_ma20"),
             "fund_turn": ff.get("fund_turn"), "sector_rank": (lc.get("select.sector") or {}).get("facts", {}).get("sector_rank"),
             "lenses": lc, "evidences": sorted({k for x in lc.values() for k in x["evidence_keys"]}), "risk_flags": flags,
-            "metrics": m}
+            "themes": [t["id"] for t in (extra or {}).get("themes") or []], "fin": (extra or {}).get("fin"), "metrics": m}
 
 
 def _compress(cards: dict, trade_date, state_file=None, write=True):
@@ -294,7 +320,8 @@ def drill(trade_date, codes, sig: dict, universe: dict, state_file=None) -> dict
                 prof = f.read()
         dd = {"flow": ff["rows"].get(code), "margin": mg["rows"].get(code), "ann": an["rows"].get(code) or [],
               "profile": _profile_digest(prof)}
-        sig["cards"][code] = candidate_card(code, rows[code], sig["metrics"][code], trade_date, sig["sector"], dd)
+        sig["cards"][code] = candidate_card(code, rows[code], sig["metrics"][code], trade_date, sig["sector"], dd,
+                                            (sig.get("extra") or {}).get(code))
         e = [x for x in (ff["errors"].get(code), an["errors"].get(code)) if x]
         if e:
             errs[code] = "；".join(e)
@@ -318,7 +345,8 @@ def _profile_digest(md: str) -> str:
 
 def save_cards(trade_date, sig: dict, job_run_id=None, name="select/cards"):
     DailyPack(trade_date, job_run_id).write_json(f"{name}.json", "select_cards", C.jsonable(
-        {"cards": list(sig["cards"].values()), "rejected": sig.get("rejected"), "sector": sig.get("sector")}),
+        {"cards": list(sig["cards"].values()), "rejected": sig.get("rejected"), "sector": sig.get("sector"),
+         "theme_ctx": sig.get("theme_ctx")}),
         name=name, critical=False)
 
 
@@ -327,7 +355,14 @@ def one_line(cc: dict) -> str:
     m = cc.get("metrics") or {}
     v = (cc["lenses"].get("select.valuation") or {}).get("facts") or {}
     s = (cc["lenses"].get("select.sector") or {}).get("facts") or {}
+    th = "、".join(TH.THEMES[t] for t in cc.get("themes") or []) or "无"
+
+    def p(x):
+        return "-" if x is None else f"{x:+.1f}%"
     return (f"{cc['code']} {cc['name']}｜{cc.get('industry') or '-'}（行业周排名 {s.get('sector_rank') or '-'}/{s.get('sector_n') or '-'}）"
-            f"｜周 {m.get('weekly_return_pct'):+.1f}% 4周 {(m.get('return_4w_pct') or 0):+.1f}%｜距60日高 {m.get('position_pct_from_high')}%"
-            f" 区间位 {m.get('position_in_60d_range_pct')}%｜量能 {m.get('turnover_ratio_vs_ma20')}× ATR {m.get('atr20_pct')}%"
-            f"｜PE {v.get('pe_ttm')} 市值 {v.get('total_mv_yi')}亿" + (f"｜⚠{'；'.join(cc['risk_flags'])}" if cc.get("risk_flags") else ""))
+            f"｜线索：{th}"
+            f"｜周 {p(m.get('weekly_return_pct'))} 4周 {p(m.get('return_4w_pct'))} 60日 {p(m.get('return_60d_pct'))} 120日 {p(m.get('return_120d_pct'))}"
+            f"｜距120日高 {m.get('drop_from_120d_high_pct')}% 区间位 {m.get('position_in_60d_range_pct')}%"
+            f"｜量 5/60日 {m.get('vol_ratio_5_60')}× ATR {m.get('atr20_pct')}%"
+            f"｜PE {v.get('pe_ttm')} 市值 {v.get('total_mv_yi')}亿 净利同比 {v.get('np_yoy_pct') if v.get('np_yoy_pct') is not None else '-'}%"
+            + (f"｜⚠{'；'.join(cc['risk_flags'])}" if cc.get("risk_flags") else ""))

@@ -1,24 +1,38 @@
 /* fate-wheel 控制台页面逻辑（入口 web/console.html）。 */
-/* 数据由 data/derived/console.js 注入 window.FW_CONSOLE_DATA；HTTP 场景回退 fetch JSON。 */
-/* 数据由 Python 侧 fw console 聚合生成：
-   - data/derived/console.js  → <script src> 注入 window.FW_CONSOLE_DATA（双击本页即可加载）
-   - data/derived/console.json → 通过 HTTP 访问时的 fetch 回退
-   本页不内嵌任何数据。 */
-let D = null;
+/* 数据全部经网页服务 fw-web 的接口按页签读取：GET /api/console/<portfolio|watch|core|logs|operations>，
+   后端每次请求现读台账 / 数据库 / 缓存（src/fw/console.py）。各页签返回的字段合并进全局 D。
+   切换页签和每分钟会带 If-None-Match 重新请求当前页签用到的数据，返回 304（没变化）就不重画。 */
+const D = {};
+const DATA_TAGS = {};
+const SECTIONS = ['portfolio', 'watch', 'core', 'logs', 'operations'];
+let dataAt = null;
+async function fetchSections(names){
+  const changed = [];
+  await Promise.all(names.map(async n => {
+    const r = await fetch('/api/console/' + n, {cache: 'no-store', headers: DATA_TAGS[n] ? {'If-None-Match': DATA_TAGS[n]} : {}});
+    if(r.status === 304) return;
+    if(!r.ok) throw new Error(n + '：HTTP ' + r.status);
+    const body = await r.json();
+    DATA_TAGS[n] = r.headers.get('ETag');
+    Object.assign(D, body);
+    changed.push(n);
+  }));
+  dataAt = new Date();
+  return changed;
+}
 async function loadConsoleData(){
-  if(window.FW_CONSOLE_DATA){
-    D = window.FW_CONSOLE_DATA;
-    return true;
+  const view = document.getElementById('view');
+  if(location.protocol === 'file:'){
+    view.innerHTML = '<div class="card empty"><b>需要通过网页服务打开</b>控制台数据由网页服务 fw-web 按请求读取。请在 WSL 里运行 <code>fw start</code>，再用 <code>fw view</code> 打开（http://localhost:8765/web/console.html）。</div>';
+    return false;
   }
+  view.innerHTML = '<div class="card section empty">读取中…</div>';
   try{
-    const r = await fetch('../data/derived/console.json', {cache:'no-store'});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    D = await r.json();
+    await fetchSections(SECTIONS);
     return true;
   }catch(e){
-    document.getElementById('view').innerHTML =
-      '<div class="card empty"><b>数据加载失败</b>无法读取控制台数据：'+String(e&&e.message||e)+
-      '<br>请先运行 <code>fw console</code> 生成 data/derived/console.js（或 console.json）。</div>';
+    view.innerHTML = '<div class="card empty"><b>数据加载失败</b>' + String(e && e.message || e) +
+      '<br>请确认网页服务在运行（<code>fw start</code>），服务日志：<code>journalctl -u fw-web -n 50</code>。</div>';
     return false;
   }
 }
@@ -47,6 +61,7 @@ function cmBox(rows){if(!rows||!rows.length)return '';
   return `<div class="thesis"><div class="small muted" style="margin-bottom:4px">关联商品价格（盘前快照缓存）</div>${rows.map(r=>`<div class="pr"><b style="min-width:9em">${esc(r.name)}</b><span class="num">${esc(r.last)}</span><span class="small muted">${esc(r.unit)} · ${esc((r.date||'').slice(5))}</span><span style="flex:1"></span><span class="small">1日 ${pc(r.chg_1d)} · 1周 ${pc(r.chg_1w)} · 1月 ${pc(r.chg_1m)} · 30日区间 ${esc(r.lo_1m)}~${esc(r.hi_1m)}</span></div>`).join('')}</div>`}
 
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nstat=x=>(x&&(x.notify||x.feishu))||'';  // 日志段 / 提醒的通知状态（兼容旧字段 feishu）；分析日志、操作日志、个股详情共用
 const isNum=v=>typeof v==='number'&&isFinite(v);
 const cls=v=>!isNum(v)||v===0?'flat':v>0?'up':'down';
 const sign=v=>isNum(v)&&v>0?'+':'';
@@ -104,14 +119,20 @@ function md(src){
 
 /* ---------------- state ---------------- */
 const S={live:{},liveIdx:{},rate:D.hkd_cny||0.85,liveAt:null,liveOk:false,auto:true,timer:null,sort:{k:'mv',asc:false},klines:{},hf:'all',sf:'all'};
-const stocks=D.stocks;
-const cands=(D.cands||[]).filter(c=>!stocks.some(s=>s.code===c.code));
-const allS=[...stocks,...cands];   /* 个股详情：持仓 + 候选区 */
-const byCode=Object.fromEntries(allS.map(s=>[s.code,s]));
-const findS=code=>byCode[code]||allS.find(s=>String(s.code).replace(/\D/g,'')===String(code||'').replace(/\D/g,''));
-allS.forEach(s=>{S.klines[s.code]=s.kline||[]});
 const IDX_NAMES={sh000001:'上证指数',sz399001:'深证成指',sz399006:'创业板指',sh000688:'科创50',hkHSI:'恒生指数',hkHSTECH:'恒生科技',usNDX:'纳斯达克100',usIXIC:'纳斯达克',usINX:'标普500',usDJI:'道琼斯'};
-const idxSyms=(D.indices.length?D.indices.map(x=>x.symbol):Object.keys(IDX_NAMES)).filter(Boolean);
+let stocks=[],cands=[],allS=[],byCode={},idxSyms=[];
+/* portfolio 数据到达（首次或有变化）时重建派生列表；浏览器已实时拉到的更长日 K 保留 */
+function applyPortfolio(){
+  stocks=D.stocks||[];
+  cands=(D.cands||[]).filter(c=>!stocks.some(s=>s.code===c.code));
+  allS=[...stocks,...cands];   /* 个股详情：持仓 + 候选区 */
+  byCode=Object.fromEntries(allS.map(s=>[s.code,s]));
+  allS.forEach(s=>{const k=s.kline||[];if(!S.klines[s.code]||S.klines[s.code].length<=k.length)S.klines[s.code]=k});
+  idxSyms=((D.indices||[]).length?D.indices.map(x=>x.symbol):Object.keys(IDX_NAMES)).filter(Boolean);
+  if(!S.liveOk&&D.hkd_cny)S.rate=D.hkd_cny;
+}
+applyPortfolio();
+const findS=code=>byCode[code]||allS.find(s=>String(s.code).replace(/\D/g,'')===String(code||'').replace(/\D/g,''));
 
 function quoteOf(s){
   const L=S.live[s.code]||(s.cand?S.live['w:'+s.code]:null),sn=s.snap||{};
@@ -230,7 +251,11 @@ function overview(){
     ma20:s.snap&&s.snap.tech?s.snap.tech.vs_ma20_pct:null,name:s.name}});
   const k=S.sort.k,dir=S.sort.asc?1:-1;
   const fRows=S.hf==='all'?rows:rows.filter(r=>grpOf(r.s)===S.hf);
-  fRows.sort((a,b)=>{const x=a[k],y=b[k];if(typeof x==='string')return dir*String(x).localeCompare(y,'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))});
+  const sg={core:{mv:0,day:0,pnl:0,n:0},trade:{mv:0,day:0,pnl:0,n:0}};
+  rows.forEach(r=>{const g=sg[sleeveOf(r.s)];g.mv+=r.mv||0;g.day+=r.day||0;g.pnl+=r.pnl||0;g.n++});
+  const so=r=>S.hf==='all'?(sleeveOf(r.s)==='core'?0:1):0;   // 全部视图先按仓分组，组内按所选列排序
+  const cmp=(a,b)=>{const x=a[k],y=b[k];if(typeof x==='string')return dir*String(x).localeCompare(y,'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))};
+  fRows.sort((a,b)=>so(a)-so(b)||cmp(a,b));
   const th=(key,label,l)=>`<th class="sortable ${l?'l':''} ${S.sort.k===key?'sorted'+(S.sort.asc?' asc':''):''}" data-sort="${key}">${label}</th>`;
   const kpi=(l,v,s,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v num ${c}">${v}</div><div class="s">${s}</div></div>`;
   const csvNote=A.updated?`账户表 ${esc(A.updated)}：${yuan(num(A.total_assets))}`:'';
@@ -242,16 +267,25 @@ function overview(){
     ${kpi('今日盈亏',sign(T.day)+yuan(T.day),`<span class="${cls(T.day)}">${pct(T.day/(T.mv-T.day)*100)}</span>`,cls(T.day))}
     ${kpi('浮动盈亏',sign(T.pnl)+yuan(T.pnl),`<span class="${cls(T.pnl)}">${pct(T.pnl/(T.mv-T.pnl)*100)}</span>`,cls(T.pnl))}
   </div>`;
+  const frac=(D.sleeves&&D.sleeves.frac)||{};
+  const sleeveCard=key=>{const g=sg[key],m=SL[key],f=num(frac[key]),budget=isNum(f)?f*T.total:null,used=budget?g.mv/budget*100:null,room=budget!=null?budget-g.mv:null;
+    return `<div class="card sleeve s-${key}"><div class="sl-h"><span class="tag g-${key}">${m.name}</span><span class="muted small">${m.horizon}${isNum(f)?` · 额度 ${fx(f*100,0)}%`:''}</span><span class="small muted" style="margin-left:auto">${g.n} 只</span></div>
+      <div class="sl-v"><span class="num v">${yuan(g.mv)}</span><span class="small muted">占总资产 ${fx(g.mv/T.total*100,1)}%</span></div>
+      <div class="bar sl-bar"><i style="width:${Math.min(100,used||0)}%;background:${used>100?'#ef4444':m.color}"></i></div>
+      <div class="sl-f small">${budget!=null?`<span class="muted">额度 ${yuan(budget)} · 已用 ${fx(used,0)}%</span><span class="${room<0?'warn-t':''}">${room<0?'超出 '+yuan(-room)+'，只卖不买':'剩余 '+yuan(room)}</span>`:'<span class="muted">额度未配置（rules_params.json sleeves）</span>'}</div>
+      <div class="sl-f small"><span>今日 <span class="num ${cls(g.day)}">${sign(g.day)}${yuan(g.day)}</span></span><span>浮动盈亏 <span class="num ${cls(g.pnl)}">${sign(g.pnl)}${yuan(g.pnl)}</span> <span class="${cls(g.pnl)}">${pct(g.pnl/(g.mv-g.pnl)*100)}</span></span></div></div>`};
+  h+=`<div class="grid sleeves section">${sleeveCard('core')}${sleeveCard('trade')}</div>`;
   h+=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>持仓明细 <span class="hint">点击行查看个股详情；市值与盈亏已按汇率折算为人民币${S.hf!=='all'?' · 上方汇总仍按全部持仓':''}</span></h3>${grpBar(S.hf,'hf')}</div>
   <div class="tbl-wrap"><table class="hold"><thead><tr>
     ${th('name','名称',1)}<th>现价</th>${th('pct','涨跌幅')}${th('day','今日盈亏')}<th>持仓 / 可用</th><th>成本</th>
     ${th('mv','市值(¥)')}${th('w','占比')}${th('pnl','浮动盈亏')}${th('pnlPct','盈亏%')}${th('ma20','距MA20')}<th class="l">系统建议 · 当前定位</th>
-  </tr></thead><tbody>`+(fRows.length?'':`<tr><td colspan="12" class="empty">没有「${GL[S.hf]}」持仓</td></tr>`)+fRows.map(({s,q,w,ma20})=>{
-    const d=priceDigits(s);
+  </tr></thead><tbody>`+(fRows.length?'':`<tr><td colspan="12" class="empty">没有「${GL[S.hf]}」持仓</td></tr>`)+fRows.map(({s,q,w,ma20},i)=>{
+    const d=priceDigits(s),sk=sleeveOf(s),g=sg[sk];
+    const head=S.hf==='all'&&(i===0||sleeveOf(fRows[i-1].s)!==sk)?`<tr class="grp-row s-${sk}"><td class="l" colspan="12"><span class="tag g-${sk}">${SL[sk].name}</span><span class="small">${g.n} 只 · 市值 <b class="num">${yuan(g.mv)}</b> · 占总资产 ${fx(g.mv/T.total*100,1)}% · 今日 <span class="num ${cls(g.day)}">${sign(g.day)}${yuan(g.day)}</span> · 浮动盈亏 <span class="num ${cls(g.pnl)}">${sign(g.pnl)}${yuan(g.pnl)}</span></span></td></tr>`:'';
     const tags=(s.currency==='HKD'?'<span class="tag hk">港</span>':'')+(q.premium!=null&&isNum(q.premium)?`<span class="tag ${Math.abs(q.premium)>3?'warn':'etf'}" title="ETF 溢价率">溢价 ${fx(q.premium,2)}%</span>`:'')+
       ((s.snap&&s.snap.announcements_new&&s.snap.announcements_new.length)?'<span class="tag new">新公告</span>':'');
     const cr=coreRow(s.code),cv=cr&&advParts(cr.advice).verb;
-    return `<tr data-code="${s.code}">
+    return head+`<tr data-code="${s.code}">
       <td class="l name"><b>${esc(s.name)}</b><span class="code">${esc(s.key)}</span>${grpTag(grpOf(s))}${tags}</td>
       <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td>
       <td class="num ${cls(q.dayPnl)}">${sign(q.dayPnl)}${yuan(q.dayPnl)}</td>
@@ -265,20 +299,20 @@ function overview(){
 
   // allocation + news
   const palette=['#3a63f3','#7c5cf6','#0ea5e9','#14b8a6','#f59e0b','#ef4444','#ec4899','#8b5cf6','#22c55e','#64748b','#f97316','#06b6d4'];
-  const alloc=[...rows].sort((a,b)=>(b.mv||0)-(a.mv||0));
-  const allocHtml=alloc.map((r,i)=>`<div class="row"><span class="t">${esc(r.s.name)}</span><div class="track"><i style="width:${Math.max(.5,r.w||0)}%;background:${palette[i%palette.length]}"></i></div><span class="num small" style="text-align:right">${fx(r.w,1)}%</span></div>`).join('')+
+  const allocHtml=['core','trade'].map(key=>{const list=rows.filter(r=>sleeveOf(r.s)===key).sort((a,b)=>(b.mv||0)-(a.mv||0));if(!list.length)return '';
+    return `<div class="row grp"><span class="t"><span class="tag g-${key}">${SL[key].name}</span></span><div class="track"><i style="width:${Math.max(.5,sg[key].mv/T.total*100)}%;background:${SL[key].color}"></i></div><span class="num small" style="text-align:right"><b>${fx(sg[key].mv/T.total*100,1)}%</b></span></div>`+
+      list.map(r=>`<div class="row"><span class="t" style="padding-left:12px">${esc(r.s.name)}</span><div class="track"><i style="width:${Math.max(.5,r.w||0)}%;background:${SL[key].color};opacity:.55"></i></div><span class="num small" style="text-align:right">${fx(r.w,1)}%</span></div>`).join('')}).join('')+
     `<div class="row"><span class="t muted">可用资金</span><div class="track"><i style="width:${T.cash/T.total*100}%;background:#cbd5e1"></i></div><span class="num small" style="text-align:right">${fx(T.cash/T.total*100,1)}%</span></div>`;
   const recent=[];stocks.forEach(s=>(s.announcements||[]).forEach(a=>recent.push({s,a})));
   recent.sort((x,y)=>(y.a.date||'').localeCompare(x.a.date||''));
   const annHtml=recent.slice(0,12).map(({s,a})=>`<li><span class="d">${esc((a.date||'').slice(5,16))}</span><span><b style="font-weight:600">${esc(s.name)}</b> · <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>${(a.seen||'').slice(0,10)===today&&a.date.slice(0,10)>=today?' <span class="tag new">今日</span>':''}</span></li>`).join('');
-  const sector=(arr,title)=>arr&&arr.length?`<div><div class="small muted" style="margin:4px 0">${title}</div><ul class="list">${arr.slice(0,5).map(x=>`<li><span style="flex:1">${esc(x.name)}</span><span class="num small ${cls(x.pct)}">${pct(x.pct)}</span><span class="num small ${cls(x.main_net)}" style="width:80px;text-align:right">${money(x.main_net)}</span></li>`).join('')}</ul></div>`:'';
   h+=`<div class="grid two section">
     <div class="card"><h3>近期公告 <span class="hint">来自 data/announcements/ 档案，按公告日期倒序</span></h3>${annHtml?`<ul class="list">${annHtml}</ul>`:'<div class="empty">暂无公告</div>'}</div>
     <div class="grid" style="align-content:start">
       ${pulseCard()}
-      <div class="card alloc"><h3>仓位分布 <span class="hint">占总资产</span></h3>${allocHtml}</div>
-      ${(D.sector_in.length||D.sector_out.length)?`<div class="card"><h3>板块资金 <span class="hint">快照 ${esc((D.snapshot_at||'').slice(5,16))} · 主力净额</span></h3><div class="grid" style="grid-template-columns:1fr 1fr">${sector(D.sector_in,'净流入前五')}${sector(D.sector_out,'净流出前五')}</div></div>`:''}
+      <div class="card alloc"><h3>仓位分布 <span class="hint">占总资产，按长线 / 交易仓分组</span></h3>${allocHtml}</div>
     </div></div>`;
+  h+=sectorFlowCard();
   if(D.snapshot_errors.length)h+=`<div class="errs">快照中有 ${D.snapshot_errors.length} 项数据获取失败：${D.snapshot_errors.map(esc).join('；')}</div>`;
   $('#view').innerHTML=h;
   document.querySelectorAll('th[data-sort]').forEach(el=>el.onclick=()=>{const k=el.dataset.sort;S.sort=S.sort.k===k?{k,asc:!S.sort.asc}:{k,asc:k==='name'};render(true)});
@@ -395,13 +429,12 @@ function stockView(code){
 /* ---------- logs ---------- */
 const LF={kind:'all'};
 function logsView(date){
-  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>盘前 flow 每个交易日、交易时段每 10 分钟运行一次，结论会写入 data/report/yyyyMMdd.md，重新生成控制台后显示在这里。</div>`;return}
+  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>盘前 flow 每个交易日、交易时段每 15 分钟运行一次，结论写入 data/report/yyyyMMdd.md 后会自动显示在这里。</div>`;return}
   const day=D.logs.find(x=>x.date===date)||D.logs[0];
   const nav=D.logs.map(x=>{const n=x.sections.reduce((a,s)=>a+s.signals.length,0),sent=x.sections.filter(s=>nstat(s).startsWith('已发送')).length;
     return `<a href="#logs/${x.date}" class="${x.date===day.date?'on':''}"><span>${x.date}</span><span class="small muted">${x.sections.length} 次${sent?` · <span class="up">提醒${sent}</span>`:''}</span></a>`}).join('');
   const kinds=[['all','全部'],['premarket','盘前'],['intraday','盘中'],['close','收盘'],['signal','仅有信号']];
   const secs=day.sections.filter(s=>LF.kind==='all'||(LF.kind==='signal'?s.signals.length:s.kind===LF.kind));
-  const nstat=x=>(x&&(x.notify||x.feishu))||'';  // 兼容新旧字段名
   const fs=f=>!f?'':f.startsWith('已发送')?'<span class="tag new">通知已发送</span>':f.startsWith('发送失败')?'<span class="tag warn">通知发送失败</span>':'<span class="tag">未发送</span>';
   const body=secs.length?secs.map(s=>`<div class="sec kind-${s.kind}"><div class="sec-h"><span class="tm">${s.time}</span><span class="ti">${esc(s.title)}</span><span class="r">${s.signals.length?`<span class="tag warn">${s.signals.length} 条信号</span>`:''}${fs(nstat(s))}</span></div><div class="sec-b md">${md(s.body)}</div></div>`).join(''):'<div class="empty">该筛选条件下没有记录</div>';
   $('#view').innerHTML=`<div class="log-layout"><nav class="card picker">${nav}</nav><div>
@@ -475,7 +508,11 @@ const stockOf=code=>stocks.find(s=>ckey(s.code)===ckey(code));
 const detailOf=code=>{const d=D.core&&D.core.detail;if(!d)return null;const k=Object.keys(d).find(c=>ckey(c)===ckey(code));return k?d[k]:null};
 const GL={core:'长线',trade:'交易',watch:'待观察',cand:'候选'};
 const ZN={buy:'买入区',hold:'持有区',sell_half:'卖出区（卖一半）',sell_all:'清仓区',na:'无法定价'};
-function grpOf(s){if(s.cand)return 'cand';const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
+function planOf(code){const P=(D.sleeves&&D.sleeves.plans)||{};const k=Object.keys(P).find(c=>ckey(c)===ckey(code));return k?P[k]:null}
+/* 两仓归属：执行计划（holding_horizon.json）为准；没有计划的回退到长线复查分类 */
+function grpOf(s){if(s.cand)return 'cand';const pl=planOf(s.code);if(pl)return pl.sleeve;const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
+const sleeveOf=s=>grpOf(s)==='trade'?'trade':'core';   // 待观察仍计入长线仓
+const SL={core:{name:'长线仓',horizon:'6–12 个月分批兑现',color:'#3a63f3'},trade:{name:'交易仓',horizon:'3 个月内分批兑现',color:'#ea580c'}};
 const grpTag=(g,cl='')=>`<span class="tag g-${g} ${cl}">${GL[g]||g}</span>`;
 function grpBar(cur,attr){const L=attr==='sf'?allS:stocks,n={all:L.length,core:0,trade:0,watch:0,cand:0};L.forEach(s=>n[grpOf(s)]++);
   const opts=[['all','全部'],['core','长线'],['trade','交易'],['watch','待观察']].concat(attr==='sf'&&cands.length?[['cand','候选']]:[]);
@@ -574,8 +611,29 @@ function coreView(){
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
 }
 
+/* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
+const SF_STATE_CLS={'加速流入':'up','持续流入':'up','由出转入':'up','由入转出':'down','持续流出':'down','加速流出':'down'};
+function sectorFlowCard(){
+  const F=D.sector_flows;if(!F||!(F.industries||[]).length)return '';
+  const yi=v=>isNum(v)?`<span class="${cls(v)}">${sign(v)}${v.toFixed(1)}</span>`:'-';
+  const st=s=>`<span class="tag ${SF_STATE_CLS[s]==='up'?'new':SF_STATE_CLS[s]==='down'?'ok':''}">${esc(s)}</span>`;
+  const streak=n=>n?`<span class="${n>0?'up':'down'}">${n>0?'入':'出'} ${Math.abs(n)} 日</span>`:'-';
+  const row=(x,extra)=>`<tr><td class="l">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td>${streak(x.streak)}</td>`;
+  const head=(first,more)=>`<thead><tr><th class="l">${first}</th><th>今日</th><th>近 5 日</th><th>前 5 日</th><th class="l">状态</th><th>近 20 日</th><th>连续</th>${more||''}</tr></thead>`;
+  const groups=(F.groups||[]).map(g=>row(g,`<div class="small muted">${esc((g.members||[]).join(' + '))}</div>`)+'</tr>').join('');
+  const inds=F.industries.map(x=>{const ch=isNum(x.rank5_week_ago)?x.rank5_week_ago-x.rank5:null;
+    return row(x)+`<td>${x.rank5}${ch?` <span class="small ${ch>0?'up':'down'}">${ch>0?'↑':'↓'}${Math.abs(ch)}</span>`:''}</td></tr>`}).join('');
+  const turn=(F.turning||[]);
+  return `<div class="card section"><h3>分行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日</span></h3>
+    ${turn.length?`<div class="small" style="margin:4px 0 8px">资金转向：${turn.map(esc).join('、')}</div>`:''}
+    <div class="tbl-wrap"><table>${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
+    <details class="fold"><summary>全部 ${F.industries.length} 个行业（按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
+      <div class="tbl-wrap"><table>${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
+    ${(F.errors||[]).length?`<div class="small muted">数据缺口：${F.errors.map(esc).join('；')}</div>`:''}</div>`;
+}
+
 /* ---------------- router ---------------- */
-function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops'].includes(tab)?tab:'overview',code:arg,arg}}
+function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops','service','settings'].includes(tab)?tab:'overview',code:arg,arg}}
 function render(soft){
   const r=currentRoute();
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.tab===r.tab));
@@ -587,11 +645,46 @@ function render(soft){
   else if(r.tab==='core')coreView();
   else if(r.tab==='logs'){if(soft)return;logsView(r.arg)}
   else if(r.tab==='ops'){if(soft)return;opsView()}
+  else if(r.tab==='service'){if(soft)return;window.FW_SERVICE($('#view'))}
+  else if(r.tab==='settings'){if(soft)return;window.FW_SETTINGS($('#view'),r.arg)}
   if(soft)window.scrollTo(0,y);
 }
-window.addEventListener('hashchange',()=>{render(false);window.scrollTo(0,0)});
-$('#btnRefresh').onclick=()=>refreshLive();
+let lastRoute=location.hash;
+window.addEventListener('hashchange',()=>{
+  const prev=(lastRoute.slice(1)||'overview').split('/')[0],tab=currentRoute().tab;
+  if(prev==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
+    history.replaceState(null,'',lastRoute);return}
+  lastRoute=location.hash;
+  render(false);
+  if(tab!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期）不跳回顶部
+  syncData();
+});
+
+/* ---------------- 接口数据同步 ---------------- */
+const TAB_SECTIONS={overview:['portfolio','core'],stock:['portfolio','core','logs'],watch:['watch','core','portfolio'],
+  core:['core','portfolio'],logs:['logs'],ops:['operations','logs']};
+let syncing=false;
+async function syncData(){
+  const tab=currentRoute().tab,need=TAB_SECTIONS[tab];
+  if(!need||syncing)return;
+  syncing=true;
+  let changed=[];
+  try{changed=await fetchSections(need)}catch(e){/* 网页服务暂时不可用：保留现有数据 */}
+  finally{syncing=false}
+  renderFoot();
+  if(!changed.length)return;
+  if(changed.includes('portfolio'))applyPortfolio();
+  if(currentRoute().tab!==tab)return;
+  if(tab==='logs'||tab==='ops'){const y=window.scrollY;render(false);window.scrollTo(0,y)}else render(true);
+}
+function renderFoot(){
+  const t=dataAt?dataAt.toTimeString().slice(0,8):'-';
+  $('#foot').innerHTML=`数据读取于 ${t}（切换页签与每分钟自动更新）· 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
+}
+setInterval(()=>{if(!document.hidden)syncData()},60000);
+
+$('#btnRefresh').onclick=()=>{refreshLive();syncData()};
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
-$('#foot').innerHTML=`数据生成于 ${esc(D.generated_at)} · 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
+renderFoot();
 setStatus('snap');render(false);setAuto(true);refreshLive();
 })();

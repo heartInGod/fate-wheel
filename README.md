@@ -9,7 +9,7 @@
 | 数据分析 | 自动采集行情、资金流、公告、新闻、估值、行业景气、政策信号，多源聚合、官方优先 |
 | 盘前计划 | 每个交易日盘前给出市场判断、逐只持仓的操作区间与数量，核实持仓前提 |
 | 盘中盯盘 | 9:30–15:00 每 15 分钟扫描；只有出现新触发（规则候选、持仓日内涨跌超 ±5% 等）才调用模型，有可执行建议才提醒 |
-| 收盘复盘 | 给每条建议打分、校准次日阈值、刷新控制台数据，模型复盘并维护经验文档 |
+| 收盘复盘 | 给每条建议打分、校准次日阈值，模型复盘并维护经验文档 |
 | 仓位管理 | 两仓制：长线仓按估值目标价低买高卖，交易仓量化短线低频操作；组合风险预算（当前只提示不裁剪） |
 
 ## 二、架构：系统算，模型定
@@ -40,7 +40,7 @@ prompts/  schemas/   决策 prompt 与 JSON Schema（schemas 由 setup/gen_schem
 config/              system.json（运行模式）llm.json（模型）holidays.json（休市日）notify.json（通知渠道）
 data/                台账 portfolio/、规则参数 config/、日志 report/、数据包 daily/、fw.db（不入库）
 setup/               install.sh、systemd 单元、部署说明、微信桥接
-web/                 控制台页面（console.html + app.js + style.css）
+web/                 控制台页面（console.html + app.js + settings.js + style.css），由网页服务 fw-web 提供
 docs/                方案、业务规则、数据接口
 ```
 
@@ -50,8 +50,8 @@ docs/                方案、业务规则、数据接口
 |---|---|---|
 | premarket | 工作日 06:30（决策不早于 08:45，截止 10:00） | 同步台账 → 采集 → 计算 → 数据门 → 联网检索 → 上下文 → 决策 → 通知 |
 | premarket_watchdog | 工作日 08:40 | 当天没有盘前运行记录就补触发 |
-| intraday | 9:30–11:30、13:00–15:00 每 15 分钟 | 采集 → 计算 → 信号卡 → 逐股结论 → 聚合决策（每个时点都调用模型；无可执行动作不通知） |
-| close | 工作日 15:05 | 建议评估 → evaluate → calibrate → console → 模型复盘 |
+| intraday | 9:30–11:30、13:00–15:00 每 15 分钟 | 采集 → 计算 → 信号卡 → 逐股结论 → 聚合决策（每个时点都调用模型；日志写全部信号，飞书只发信号变化与操作建议，两者都没有就不发） |
+| close | 工作日 15:05 | 建议评估 → evaluate → calibrate → 模型复盘 |
 | weekly | 本周最后一个交易日 17:00 | core review → 周报（含执行计划复盘） |
 | stock_selection | 每周六 10:00 | 全市场候选 → 日 K 信号 → 模型初筛 → 下钻 → 逐只结论 → 选 20 只写观察池与执行计划 |
 | maintenance | 每天 20:00 | 备份 fw.db、清理日志与数据包、schema 自检 |
@@ -60,15 +60,15 @@ docs/                方案、业务规则、数据接口
 
 ```bash
 bash setup/install.sh --systemd     # 依赖、数据库、Prefect server/worker、注册部署、fw 包装命令
-fate-wheel start                    # 启动服务（Prefect server + worker）；已在运行则重启
-fate-wheel stop                     # 关闭服务
-fate-wheel view                     # 打开控制台（先用本地缓存刷新数据）
+fw start                            # 启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启
+fw stop                             # 关闭服务
+fw view                             # 打开控制台 http://127.0.0.1:8765（数据由 fw-web 接口实时读取）
 fw ctl status                       # 今天的运行、通知、LLM 用量、部署与 worker
 fw ctl run premarket --force        # 手动跑一次盘前
 fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fate-wheel view`，或双击 `web/console.html`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）。`fate-wheel` 与 `fw` 是同一个包装命令。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（前端经 `/api/console/*` 接口向 fw-web 取数，后端每次请求现读本地数据）；「系统配置」页签编辑运行配置、规则参数、选股与信号配置，「服务运维」页签手动触发 flow、重启服务（说明见 `setup/README.md`「控制台网页服务」）。页面必须经 fw-web 打开。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。

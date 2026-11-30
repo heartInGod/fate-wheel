@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """fate-wheel 统一入口：python3 main.py <命令> [参数...]（WSL 里用包装命令 `fw <命令>`）。
 
-服务（也可用 `fate-wheel <命令>`）：
+服务：
   fw start                             启动服务（Prefect server + worker）；已在运行则重启
   fw stop                              关闭服务
-  fw view [--no-refresh]               打开控制台 web/console.html（默认先用本地缓存刷新数据）
+  fw view [--no-refresh]               打开控制台（网页服务在运行时可改系统配置、触发 flow、重启服务）
+  fw web [--port N]                    前台运行控制台网页服务（平时由 systemd 服务 fw-web 运行）
 
 后台系统（Prefect 编排，设计见 docs/refactor/agent_system_design.md）：
   fw ctl status                        今天跑得怎样（flow 运行、通知、LLM 用量、Prefect 部署与 worker）
@@ -19,7 +20,7 @@
   fw thesis list|check|propose ...     维护持仓定位与前提（thesis.json 只经此命令写）
 
 规则引擎与工具（收盘 flow 也会调用）：
-  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw console | fw notify --file F
+  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw notify --file F
 
   fw logs [tail N|days N|path]   fw list   fw test
 """
@@ -34,9 +35,10 @@ if SRC not in sys.path:
 
 # 命令 -> (模块, 说明)
 COMMANDS = {
-    "start":     ("fw.service", "启动服务（Prefect server + worker）；已在运行则重启"),
+    "start":     ("fw.service", "启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启"),
     "stop":      ("fw.service", "关闭服务"),
-    "view":      ("fw.service", "打开控制台 web/console.html"),
+    "view":      ("fw.service", "打开控制台"),
+    "web":       ("fw.webapp", "控制台网页服务（页面与数据接口、系统配置、触发 flow、重启服务；只监听 127.0.0.1）"),
     "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
     "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
     "flows":     ("fw.cli", "Prefect 部署：deploy"),
@@ -46,7 +48,6 @@ COMMANDS = {
     "evaluate":  ("fw.engine.evaluate", "规则引擎信号的收盘评估"),
     "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
     "core":      ("fw.engine.core_value", "长线价值仓：目标价与复查（core review）"),
-    "console":   ("fw.console", "生成控制台数据（web/console.html 读取 data/derived/console.js）"),
     "notify":    ("fw.notify", "统一通知出口（飞书 / 微信，见 config/notify.json）"),
     # 引擎模块自带的命令行（排障 / 人工查看）
     "signals":   ("fw.engine.signals_engine", "规则引擎预览：signals --no-record / --mode premarket"),

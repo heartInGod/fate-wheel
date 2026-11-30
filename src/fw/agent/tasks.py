@@ -326,31 +326,43 @@ def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, 
         from fw import plans as PL
         applied += PL.apply_flags(kept, did)
 
-    # ---- 通知：只有可执行动作（buy / sell / t_pair 且 qty>0）才发盘前 / 盘中建议
+    # ---- 本次信号（日志写全部；通知只用变化）
+    sig_doc, sig_changes, sig_md = None, [], []
+    if task in STAGED:
+        from fw.signals import build as SB
+        from fw.signals import render as SR
+        sig_doc = DailyPack(trade_date).read(f"signals/cards_{SB.run_tag(task, slot)}.json")
+        held_codes = [c for c, v in limits.items() if v.get("held")]
+        sig_changes, sig_md = SR.changes(sig_doc, held_codes), SR.log_md(sig_doc, held_codes)
+
+    # ---- 通知：盘前 / 盘中只在有操作建议（buy / sell / t_pair 且 qty>0）或信号变化（大盘 + 持仓）时发
     nstatus = None
     if decision is None:
         nstatus = OUT.alert(f"{R.TITLE.get(task, task)}无决策", error or "模型未给出合格决策", trade_date,
                             R.data_summary(ctx_doc), dedup_key=f"{did}-nodecision") if notify else "未发送（notify=False）"
     else:
-        want = (decision.get("notify") or {}).get("send", task == "premarket")
         actionable = [a for a in kept if a["action"] in R.ACTIONABLE and (a.get("qty") or 0) > 0]
-        if task in STAGED and not actionable:
-            want = False
+        if task in STAGED:
+            want = bool(actionable or sig_changes)
+        else:
+            want = (decision.get("notify") or {}).get("send", False)
         if notify and want:
-            text = R.notify_text(task, trade_date, slot, decision, acts, late=late, degraded=degraded, shadow=C.is_shadow())
+            text = R.notify_text(task, trade_date, slot, decision, acts, changes=sig_changes, late=late, degraded=degraded,
+                                 shadow=C.is_shadow())
             nstatus = OUT.notify("advice" if task in STAGED else "review", text, did, did)
             if nstatus.startswith(("sent", "shadow")):
                 with db.session() as conn:
                     records.mark_advices_sent(conn, did)
         else:
-            nstatus = "未发送（无可执行建议）" if task in STAGED and not actionable else "未发送（决策要求不发）"
+            nstatus = ("未发送（无操作建议与信号变化）" if task in STAGED and not want
+                       else "未发送（notify=False）" if not notify else "未发送（决策要求不发）")
     OUT.append_log(trade_date, R.log_section(task, trade_date, slot, decision,
                                              {"actions": acts, "error": error,
                                               "thesis_updates": vr.thesis_updates if vr else [],
                                               "stance_updates": vr.stance_updates if vr else [],
                                               "dropped_updates": vr.dropped_updates if vr else []},
                                              late=late, degraded=degraded, llm=llm, notify_status=nstatus,
-                                             shadow=C.is_shadow()))
+                                             shadow=C.is_shadow(), signals_md=sig_md))
     return {"decision_id": did, "status": status, "actions": len(acts), "counts": vr.counts if vr else None, "notify": nstatus,
             "steps": tot["steps"], "error": error, "applied": applied, "stages": stages or None,
             "transcript": C.relpath(transcript_path(trade_date, run_id))}

@@ -97,11 +97,10 @@
 - 腾讯旧日 K 路径 `fqkline` 自 2026-11-06 被 WAF 拦截（返回 501），`kline` 改用新路径 `newfqkline`（依次尝试 ifzq.gtimg.cn、web.ifzq、proxy.finance.qq.com），全部失败或熔断中则回退东财 `push2his.eastmoney.com/api/qt/stock/kline/get`（须带 `end` 参数）。两源前复权算法相同，120 日实测 A股/ETF/港股逐根一致。`evaluate.py` 的日线也走 `kline`。
 - 以上均为非官方公开网页接口，可能随网站改版失效；失效时 `errors` 会报出，需要修脚本。
 
-## 控制台（web/console.html）
+## 控制台（web/console.html，接口见 web/README.md）
 
-- 生成：`fw console`（默认读 `cache/snapshot_latest.json`；加 `fresh=true` 先重跑一次盘中 snapshot）。输出数据文件 `data/derived/console.json` 及同内容的 `data/derived/console.js`（均含持仓隐私、已 gitignore）。前端根目录 `web/console.html` 优先用 `<script src>` 加载 JS，双击 `file://` 即可打开、无需后台服务；仅当 JS 缺失且通过 HTTP 访问时回退 fetch JSON。
-- 收盘 flow 每天自动刷新一次数据；手动刷新用 `fw console`。
-- 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 分析日志 / 操作日志。浏览器联网时每 30 秒从腾讯行情刷新实时价。
+- 数据：经网页服务 fw-web（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/portfolio/`、`cache/snapshot_latest.json`（盘前 / 盘中 flow 写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
+- 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 自选股 / 长线 & 政策 / 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
 
 ## 可用数量（T+1 自动推导）
@@ -213,6 +212,18 @@ fw test                                   # 全部离线单元测试
 | 2025-04-08 | 5~14 倍 | +6.0% |
 | 2024-02-07 | 约 3 倍 | +7.1% |
 | 平常交易日 | 约 1 倍 | ±1% |
+
+## 分行业资金变化（`src/fw/sources/sector_flow.py`）
+
+| 函数 / 文件 | 作用 |
+|---|---|
+| `realtime(kind)` | 新浪 `MoneyFlow.ssl_bkzj_bk`（fenlei=0 行业 48 个 / fenlei=1 概念约 180 个），当日各板块净流入、涨跌幅 |
+| `history(category)` | 新浪 `MoneyFlow.ssl_bkzj_zjlrqs`（bankuai=板块代码，如 `new_dzqj`），逐日净流入；缓存 `cache/sector_flow/<代码>.json`，每天只拉一次（首次全量约 1 分钟，之后约 2 秒） |
+| `summary()` / `cached_summary(ttl=600)` | 汇总全行业与关注分组：今日、近 5 日、前 5 日、近 20 日、连续天数、状态；控制台用 10 分钟缓存版 |
+| `signals/sector_groups.json` | 关注分组（电子与半导体、有色金属、金融等 12 组），名称须与新浪板块名一致，拼错的列入 errors |
+| 快照 `sector_flows` / `market/sector_flow.json` 的 `flows` | 盘前采集写入；盘中信号构建用盘前的数据兜底 |
+
+`MoneyFlow.ssl_bkzj_lsfx` 返回 Service not found，不可用。东财 push2 板块资金被 WAF 拦截，未采用。
 
 ## 大盘资金面（市场级宽度与资金，只作背景闸门）
 

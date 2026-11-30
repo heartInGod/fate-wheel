@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""生成控制台数据 console.json + console.js（供 web/console.html 加载）。
+"""控制台数据：按页签组装，由网页服务 fw-web 的 GET /api/console/<页签> 在每次请求时调用（只读本地文件，不联网）。
 
-  fw console            # 用 cache/snapshot_latest.json 聚合，写 data/derived/console.json 与 console.js
-  fw console fresh=true # 强制重新拉一次盘中 snapshot 后再聚合
+  portfolio   账户、行情快照、大盘脉搏、两仓、持仓（含日 K / 资料 / 公告 / 前提）、候选区
+  watch       自选股（快照行情 / 技术位 / 近 30 天公告 / 近 10 天自选信号）
+  core        「长线 & 政策」：data/derived/core_auto.json + 最新一期政策信号报告
+  logs        分析日志 data/report/yyyyMMdd.md（按时点分段）+ 提醒
+  operations  成交记录 data/portfolio/operations.csv
 
-输出：
-- data/derived/console.json：结构化数据本体（机器可读，便于复查/其他脚本消费）。
-- data/derived/console.js：同一份数据包装成 `window.FW_CONSOLE_DATA = {...}`，
-  由前端用 <script src> 加载。这样双击 web/console.html（file://）也能取到数据，
-  因为 <script src> 不受 fetch/XHR 在 file:// 下的 CORS 限制，无需启动本地 HTTP 服务。
-前端入口是 web/console.html：优先读 console.js；通过 HTTP 访问时若 JS 缺失则回退 fetch console.json。
-页面中行情为外链 JSONP（同样是 script 标签），file:// 下也能实时拉取。
-profiles/、data/announcements/、data/report/、data/portfolio/thesis.json（定位前提）、cache/commodity.json（关联商品价格，盘前快照写入），日 K / 技术位 / 汇率读 cache/ 本地缓存（不联网；fresh=true 时才联网刷新），页面打开后再实时拉取；「长线 & 政策」页读 data/derived/core_auto.json
-（core_value.py review 生成：分仓、目标价、行业景气 = 基础分 + 衰减政策分、个股建议总表）和最新一期
-data/research/policy/*_政策信号报告.md。
+数据来源：data/portfolio/（台账、thesis.json）、cache/snapshot_latest.json（盘中 / 盘前 flow 写入）、cache/kline/、
+cache/watch_tech.json、cache/commodity.json、profiles/、data/announcements/、data/report/、data/derived/。
+页面打开后行情和日 K 由浏览器再从腾讯实时拉取。
 """
 import csv
 import datetime
@@ -21,8 +17,6 @@ import glob
 import json
 import os
 import re
-import sys
-from concurrent.futures import ThreadPoolExecutor
 
 from fw.engine import signal_store as sst
 from fw.sources import archive, commodity, quotes
@@ -31,11 +25,8 @@ from fw.sources import watchlist as wl
 from fw.sources._http import normalize
 from fw.sources.holdings import ROOT, account, holdings
 from fw.util.datamul import data_path, data_dir
-from fw.sources.snapshot import CACHE_DIR, snapshot
+from fw.sources.snapshot import CACHE_DIR
 
-DATA_DIR = os.path.join(ROOT, "data", "derived")
-OUTPUT = os.path.join(DATA_DIR, "console.json")
-OUTPUT_JS = os.path.join(DATA_DIR, "console.js")
 OPERATIONS_CSV = data_path("operations.csv")
 
 
@@ -47,15 +38,12 @@ def _read(path):
         return None
 
 
-def load_snapshot(fresh=False):
-    path = os.path.join(CACHE_DIR, "snapshot_latest.json")
-    if not fresh and os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+def load_snapshot():
     try:
-        return snapshot("intraday")
-    except Exception as e:  # noqa: BLE001
-        return {"errors": [f"snapshot 失败: {e}"], "positions": []}
+        with open(os.path.join(CACHE_DIR, "snapshot_latest.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        return {"errors": [f"没有行情快照（cache/snapshot_latest.json）：{e}"], "positions": []}
 
 
 def load_operations():
@@ -69,15 +57,34 @@ def load_operations():
 _SEC = re.compile(r"^## +(\d{1,2}:\d{2})\s*(.*)$")
 
 
+_ACTION_LINE = re.compile(r"^- *(🟢买入|🔴卖出|🔄做T) ")   # 新系统日志（fw.agent.render）里的可执行动作行
+_NOTIFY_CN = {"sent": "已发送", "shadow": "影子期未发送", "none": ""}
+
+
+def _notify_cn(raw: str) -> str:
+    """新系统写 sent / shadow / skipped(dup) / failed:<原因>，历史日志直接写中文；统一成前端识别的中文。"""
+    s = (raw or "").strip()
+    low = s.lower()
+    if low in _NOTIFY_CN:
+        return _NOTIFY_CN[low]
+    if low.startswith("skipped"):
+        return "未发送（重复）"
+    if low.startswith("failed"):
+        return "发送失败：" + s.split(":", 1)[-1].strip()
+    return s
+
+
 def load_logs():
     """data/report/yyyyMMdd.md → 每天的原文 + 按 `## HH:MM 标题` 切分的段落；并抽取操作建议/提醒记录。"""
+    from fw.util import names as NM
     days, alerts = [], []
+    nmap = NM.name_map()
     for path in sorted(glob.glob(os.path.join(ROOT, "data", "report", "*.md")), reverse=True):
         m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})\.md", os.path.basename(path))
         if not m:
             continue
         date = "-".join(m.groups())
-        text = _read(path) or ""
+        text = NM.annotate(_read(path) or "", nmap)   # 展示时把股票代码标注成「名称[代码]」，不改原文件
         sections, cur = [], None
         for line in text.splitlines():
             h = _SEC.match(line)
@@ -90,14 +97,17 @@ def load_logs():
         for s in sections:
             body = "\n".join(s["lines"]).strip()
             # 兼容新旧措辞：新日志写「通知：」，历史日志写「飞书：」
-            notify = next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
-                           if re.match(r"^\s*- *(通知|飞书)[：:]", ln)), "")
+            notify = _notify_cn(next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
+                                      if re.match(r"^\s*- *(通知|飞书)[：:]", ln)), ""))
             conclusion = next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
                                if re.match(r"^\s*- *结论[：:]", ln)), "")
             signals, in_adv = [], False
             for ln in s["lines"]:
                 st = ln.strip()
-                if re.match(r"^- *信号[：:]", st):
+                if _ACTION_LINE.match(st):
+                    signals.append(st[2:].strip())
+                    in_adv = False
+                elif re.match(r"^- *信号[：:]", st):
                     signals.append(st.split("：", 1)[-1].strip() if "：" in st else st[4:])
                     in_adv = False
                 elif re.match(r"^- *建议[：:]", st):
@@ -117,40 +127,29 @@ def load_logs():
             if signals:
                 alerts.append({"date": date, "time": s["time"], "title": s["title"], "kind": kind,
                                "signals": signals, "notify": notify})
+        out_secs.sort(key=lambda x: x["time"].zfill(5), reverse=True)   # 最新时点在最上面（补跑的段落追加在文件末尾，这里按时点重排；同时点保持写入顺序）
         days.append({"date": date, "markdown": text, "sections": out_secs})
+    alerts.sort(key=lambda a: (a["date"], a["time"]), reverse=True)   # 操作建议：最新的在最上面
     return days, alerts
 
 
-def load_klines(codes, fresh=False):
-    """日 K（近 120 根）。默认只读本地缓存 cache/kline/，不联网（快照 / 复查每次成功拉 K 线都会写缓存）；
-    fresh=True 时联网拉取并写回缓存，失败退回缓存。页面打开后浏览器会再实时刷新一次 K 线。"""
-    def conv(rows):
-        return [[r["date"], r["open"], r["close"], r["high"], r["low"], r["volume"]] for r in rows][-120:]
-
-    def one(c):
-        if fresh:
-            try:
-                return c, conv(quotes.kline(c, count=120))
-            except Exception:  # noqa: BLE001  （含熔断：腾讯被封时很快失败）
-                pass
-        return c, conv(quotes.cached_kline(c)[0])
-    if not fresh:
-        return dict(one(c) for c in codes)
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        return dict(ex.map(one, codes))
+def load_klines(codes):
+    """日 K（近 120 根），只读本地缓存 cache/kline/（快照 / 复查每次成功拉 K 线都会写缓存）；页面打开后浏览器再实时刷新。"""
+    return {c: [[r["date"], r["open"], r["close"], r["high"], r["low"], r["volume"]] for r in quotes.cached_kline(c)[0]][-120:]
+            for c in codes}
 
 
 FX_CACHE = os.path.join(CACHE_DIR, "hkd_cny.json")
 
 
-def hkd_rate(fresh=False):
-    """港币兑人民币。默认读缓存；fresh 或没有缓存时联网（腾讯 whHKDCNY），成功写回缓存。"""
+def hkd_rate():
+    """港币兑人民币。读缓存；没有缓存时联网一次（腾讯 whHKDCNY），成功写回缓存。"""
     try:
         with open(FX_CACHE, encoding="utf-8") as f:
             cached = json.load(f).get("rate")
     except (OSError, ValueError):
         cached = None
-    if cached and not fresh:
+    if cached:
         return cached
     try:
         rate = float(quotes._fetch_tencent(["whHKDCNY"]).get("whHKDCNY")[3])
@@ -181,21 +180,14 @@ def _cached_watch_tech(codes):
     return out
 
 
-def load_watch(snap, held, fresh=False):
-    """自选股：名单 + 快照行情/技术位 + 近 30 天公告 + 近 10 天自选信号。
-    快照里没有技术位的：默认读本地缓存（不联网），fresh 时才联网补拉。"""
+def load_watch(snap, held):
+    """自选股：名单 + 快照行情/技术位 + 近 30 天公告 + 近 10 天自选信号。快照里没有技术位的读本地缓存（不联网）。"""
     items = [w for w in wl.watchlist() if w["code"] not in held]
     if not items:
         return []
     rows = {r["code"]: r for r in snap.get("watchlist") or []}
     miss = [w["code"] for w in items if not (rows.get(w["code"]) or {}).get("tech")]
-    tech = {}
-    if miss:
-        try:
-            tech, _ = wl.watch_tech(miss) if fresh else ({}, [])
-        except Exception:  # noqa: BLE001
-            tech = {}
-        tech = {**_cached_watch_tech([c for c in miss if c not in tech]), **tech}
+    tech = _cached_watch_tech(miss) if miss else {}
     codes = {w["code"] for w in items}
     sigs = {}
     for path in sorted(glob.glob(os.path.join(sst.SIG_DIR, "*.jsonl")))[-10:]:
@@ -414,24 +406,44 @@ def load_core():
             "industry_span": (core.get("industry") or {}).get("span"), "report": rep}
 
 
+def load_sleeves():
+    """两仓归属与额度：归属以执行计划（data/portfolio/holding_horizon.json）为准；额度比例取最近一次盘前 compute/sleeves.json，
+    缺失时读 rules_params.json 的 sleeves.*.budget_frac。市值、剩余额度由页面按实时价计算。"""
+    from fw import plans as PL
+    out = {"plans": {}, "frac": {}, "asof": None}
+    try:
+        out["plans"] = {c: {"sleeve": p.get("sleeve"), "status": p.get("status")}
+                        for c, p in (PL.load().get("plans") or {}).items() if p.get("sleeve") in ("core", "trade")}
+    except Exception:  # noqa: BLE001
+        pass
+    files = sorted(glob.glob(os.path.join(ROOT, "data", "daily", "*", "compute", "sleeves.json")))
+    if files:
+        doc = json.load(open(files[-1], encoding="utf-8"))
+        out["asof"] = doc.get("trade_date")
+        out["frac"] = {k: (doc.get("data") or {}).get(k, {}).get("budget_frac") for k in ("core", "trade")}
+    if not all(out["frac"].get(k) for k in ("core", "trade")):
+        sl = (st_params() or {}).get("sleeves") or {}
+        out["frac"] = {k: (sl.get(k) or {}).get("budget_frac") for k in ("core", "trade")}
+    return out
+
+
 def st_params():
     from fw.engine import signal_store as st
     return st.load_params()
 
 
-def build(fresh=False):
+def portfolio():
     hs = holdings()
     codes = [h["code"] for h in hs]
-    snap = load_snapshot(fresh)
+    snap = load_snapshot()
     pos_map = {p["code"]: p for p in snap.get("positions") or []}
     prem = {e["code"]: e for e in snap.get("etf_premium") or [] if isinstance(e, dict) and e.get("code")}
-    logs, alerts = load_logs()
     core = load_core()
-    watch = load_watch(snap, set(codes), fresh)
+    watch = load_watch(snap, set(codes))
     wmap = {re.sub(r"\D", "", w["code"]): w["code"] for w in watch}
     cand_codes = [wmap.get(re.sub(r"\D", "", r["code"]), r["code"]) for r in (core or {}).get("advice") or []
                   if r.get("who") == "候选"]
-    klines = load_klines(codes + [c for c in cand_codes if c not in codes], fresh)
+    klines = load_klines(codes + [c for c in cand_codes if c not in codes])
     ths = th.summaries(codes)
     cmd = commodity.load_cache()
     stocks = []
@@ -456,33 +468,43 @@ def build(fresh=False):
     pulse["shares"] = load_shares(snap)
     pulse["news"] = [{"time": n.get("time"), "text": n.get("text"), "keywords": n.get("keywords")}
                      for n in (snap.get("policy_news") or [])[:8]]
-    data = {
-        "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "account": account(), "hkd_cny": hkd_rate(fresh) or 0.85,
+    return {
+        "account": account(), "hkd_cny": hkd_rate() or 0.85,
         "snapshot_at": snap.get("generated_at"), "snapshot_mode": snap.get("mode"),
         "snapshot_errors": snap.get("errors") or [], "market": snap.get("market"),
         "indices": snap.get("indices") or [], "connect_flow": snap.get("connect_flow"),
-        "sector_in": snap.get("sector_flow_in") or [], "sector_out": snap.get("sector_flow_out") or [],
-        "stocks": stocks, "cands": load_cands(core, watch, klines), "pulse": pulse, "watch": watch, "logs": logs, "alerts": alerts, "operations": load_operations(),
-        "core": core,
+        "sector_flows": snap.get("sector_flows") or _sector_flows_fallback(),
+        "stocks": stocks, "cands": load_cands(core, watch, klines), "pulse": pulse, "sleeves": load_sleeves(),
     }
-    # 同时写 JSON（机器可读）与 JS（前端 <script src> 直接加载，file:// 下无需 HTTP 服务）。
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = OUTPUT + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, default=str)
-    os.replace(tmp, OUTPUT)
-    # JS 包装：把 JSON 字面量赋给全局变量。< 转义为 \u003c，避免日志/资料正文里出现
-    # </script> 之类文本破坏脚本（即使当前是外链文件也保一手）；U+2028/2029 同样转义。
-    payload = json.dumps(data, ensure_ascii=False, default=str)
-    payload = (payload.replace("<", "\\u003c")
-                      .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
-    tmp_js = OUTPUT_JS + ".tmp"
-    with open(tmp_js, "w", encoding="utf-8") as f:
-        f.write("/* 由 fw console 生成，勿手工编辑；含持仓隐私，已 gitignore。 */\n")
-        f.write("window.FW_CONSOLE_DATA = " + payload + ";\n")
-    os.replace(tmp_js, OUTPUT_JS)
-    return OUTPUT, data
+
+
+def _sector_flows_fallback():
+    from fw.sources import sector_flow as SF
+    return SF.cached_summary()
+
+
+def watch_view():
+    return {"watch": load_watch(load_snapshot(), {h["code"] for h in holdings()})}
+
+
+def core_view():
+    return {"core": load_core()}
+
+
+def logs_view():
+    logs, alerts = load_logs()
+    return {"logs": logs, "alerts": alerts}
+
+
+def operations_view():
+    return {"operations": load_operations()}
+
+
+SECTIONS = {"portfolio": portfolio, "watch": watch_view, "core": core_view, "logs": logs_view, "operations": operations_view}
+
+
+def section(name: str) -> dict:
+    return SECTIONS[name]()
 
 
 def load_shares(snap):
@@ -508,11 +530,3 @@ def load_shares(snap):
             "groups": r.get("shares_groups") or {}, "hs300_yi": r.get("shares_hs300_yi"),
             "cum": r.get("shares_hs300_cum_pct"), "days": r.get("shares_days"),
             "history": sh.get("history") or []}
-
-
-if __name__ == "__main__":
-    fresh = any(a.lower() in ("fresh=true", "--fresh") for a in sys.argv[1:])
-    path, d = build(fresh)
-    print(f"已生成 {path}（持仓 {len(d['stocks'])} 只，自选 {len(d['watch'])} 只，日志 {len(d['logs'])} 天，"
-          f"提醒 {len(d['alerts'])} 条，成交 {len(d['operations'])} 条，长线建议 {len((d.get('core') or {}).get('advice') or [])} 行，"
-          f"行情快照 {d['snapshot_at']}）")

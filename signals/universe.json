@@ -1,6 +1,6 @@
 {
-  "_说明": "周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数据可得性 / 规模过滤，控制候选规模，不判断哪只值得买。pools：用户自定义的行业 / 概念 / 补充代码，补充代码跳过 screen 直接进入候选（已持仓的不进观察池）。selection：观察池只数与两仓分配、LLM 分批参数。",
-  "version": 1,
+  "_说明": "周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数据可得性 / 规模过滤，控制候选规模。themes：近 3–6 个月的四类选股线索（fw/selection_themes.py）——强势行业优质股、超跌优质股、新情绪、新政策利好；only_themed=true 时四类都不命中的候选不进模型初筛。quality 是「优质」的门槛（最新季报累计净利为正，净利 / 营收同比与 PE 不越界）。pools：用户自定义的行业 / 概念 / 补充代码，补充代码跳过 screen 与线索过滤直接进入候选（已持仓的不进观察池）。selection：观察池只数与两仓分配、每类线索至少几只、LLM 分批参数。",
+  "version": 2,
   "screen": {
     "exclude_st": true,
     "exclude_bj": true,
@@ -9,6 +9,14 @@
     "min_amount_wan": 5000,
     "max_return_20d_pct": 50,
     "require_trading": true
+  },
+  "themes": {
+    "only_themed": true,
+    "quality": {"min_np_yoy": -20, "min_rev_yoy": -15, "pe_max": 80},
+    "strong_sector": {"top_n": 12, "min_members": 5, "max_return_20d": 25},
+    "oversold": {"max_drop_120d": -30, "max_range_pos": 35, "min_return_5d": -3, "min_np_yoy": 0, "pe_max": 60},
+    "sentiment": {"min_vol_5_60": 1.8, "min_return_5d": 3, "max_return_120d": 40},
+    "policy": {"min_pts": 0.3, "max_age_days": 60}
   },
   "pools": {
     "industries": [],
@@ -19,6 +27,7 @@
     "watch_size": 20,
     "sleeve_slots": {"core": 10, "trade": 10},
     "min_per_sleeve": 5,
+    "min_per_theme": 2,
     "screen_batch": 150,
     "verdict_batch": 15,
     "max_drill": 120,

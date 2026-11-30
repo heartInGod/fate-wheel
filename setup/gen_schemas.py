@@ -239,7 +239,9 @@ S("signal_card", "信号卡：一个 lens 对一个标的（或大盘）的确�
                    "direction": {"enum": ["positive", "negative", "neutral"]},
                    "summary": {"type": "string", "maxLength": 400}, "facts": OBJN,
                    "evidence_keys": {"type": "array", "items": {"type": "string"}},
-                   "raw_ref": STR, "source_hash": {"type": "string"}, "reason": STR, "prev_as_of": STR}})
+                   "raw_ref": STR, "source_hash": {"type": "string"}, "reason": STR, "prev_as_of": STR,
+                   "prev_direction": {"enum": ["positive", "negative", "neutral", None]},
+                   "change": {"type": ["string", "null"], "description": "信号变化：新事件 / 方向翻转；null 表示没有值得通知的变化"}}})
 
 S("signal_cards", "一次运行（盘前 / 盘中时点 / 选股）生成的全部信号卡", {
     "type": "object", "required": ["run_tag", "registry_version", "market", "securities"],

@@ -177,6 +177,8 @@ def snapshot(mode="intraday"):
     out["connect_flow"] = _safe(errors, "connect_flow", capital.connect_flow)
     out["sector_flow_in"] = _safe(errors, "sector_flow", capital.sector_flow, "industry", 5)
     out["sector_flow_out"] = _safe(errors, "sector_flow", capital.sector_flow, "industry", 5, True)
+    from fw.sources import sector_flow as SF
+    out["sector_flows"] = _safe(errors, "sector_flows", SF.summary)
     if mode == "premarket":
         out["flash_news"] = _safe(errors, "flash_news", news.flash_news, 30)
     out["market_pulse"] = _safe(errors, "market_pulse", market_pulse.pulse)
