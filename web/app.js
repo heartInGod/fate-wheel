@@ -317,7 +317,7 @@ function overview(){
   $('#view').innerHTML=h;
   document.querySelectorAll('th[data-sort]').forEach(el=>el.onclick=()=>{const k=el.dataset.sort;S.sort=S.sort.k===k?{k,asc:!S.sort.asc}:{k,asc:k==='name'};render(true)});
   document.querySelectorAll('[data-hf]').forEach(el=>el.onclick=e=>{e.stopPropagation();S.hf=el.dataset.hf;render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
+  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
 }
 
 /* ---------- K line chart ---------- */
@@ -367,7 +367,7 @@ function stockView(code){
   const s=findS(code)||allS[0];if(!s){$('#view').innerHTML='<div class="empty">无持仓</div>';return}
   const q=quoteOf(s),d=priceDigits(s),t=(s.snap&&s.snap.tech)||{},ff=s.snap&&s.snap.fund_flow_today;
   const plist=S.sf==='all'?allS:allS.filter(x=>grpOf(x)===S.sf);
-  const picker=grpBar(S.sf,'sf')+(plist.length?'':`<div class="small muted" style="padding:8px">没有「${GL[S.sf]}」标的</div>`)+plist.map(x=>{const xq=quoteOf(x),g=grpOf(x);return `<a href="#stock/${x.code}" class="${x.code===s.code?'on':''}"><span>${esc(x.name)}</span>${S.sf==='all'?grpTag(g,'g'):''}<span class="num small ${cls(xq.pct)}">${pct(xq.pct)}</span></a>`}).join('');
+  const picker=grpBar(S.sf,'sf')+(plist.length?'':`<div class="small muted" style="padding:8px">没有「${GL[S.sf]}」标的</div>`)+plist.map(x=>{const xq=quoteOf(x),g=grpOf(x);return `<a href="#track/stock/${x.code}" class="${x.code===s.code?'on':''}"><span>${esc(x.name)}</span>${S.sf==='all'?grpTag(g,'g'):''}<span class="num small ${cls(xq.pct)}">${pct(xq.pct)}</span></a>`}).join('');
   const sg=grpOf(s),dt=detailOf(s.code);
   const clsCard=dt?(()=>{const ck=(dt.checks||[]).map(c=>`<tr><td>${esc(c.k)}</td><td class="r">${esc(c.v??'-')}</td><td class="r ${c.ok===true?'y':c.ok===false?'x':'q'}">${c.ok===true?'✓':c.ok===false?'✗':'?'}</td></tr>`).join('');
     const nPass=(dt.checks||[]).filter(c=>c.ok===true).length,nAll=(dt.checks||[]).length;
@@ -421,9 +421,9 @@ function stockView(code){
   bindKline(s);
   document.querySelectorAll('[data-sf]').forEach(el=>el.onclick=e=>{e.preventDefault();e.stopPropagation();S.sf=el.dataset.sf;
     const l=S.sf==='all'?allS:allS.filter(x=>grpOf(x)===S.sf);
-    if(l.length&&!l.includes(s)){location.hash='#stock/'+l[0].code}else render(true)});
+    if(l.length&&!l.includes(s)){location.hash='#track/stock/'+l[0].code}else render(true)});
   if(!S.klines['_fresh_'+s.code]&&S.liveOk!==false){S.klines['_fresh_'+s.code]=true;
-    refreshKline(s).then(ok=>{if(ok&&currentRoute().code===s.code&&currentRoute().tab==='stock'){const box=$('#ksvg').closest('.card');box.innerHTML=`<h3>日 K 线 <span class="hint">已更新为最新数据</span></h3>${klineSvg(s)}`;bindKline(s)}})}
+    refreshKline(s).then(ok=>{if(ok&&currentRoute().code===s.code&&currentRoute().sub==='stock'){const box=$('#ksvg').closest('.card');box.innerHTML=`<h3>日 K 线 <span class="hint">已更新为最新数据</span></h3>${klineSvg(s)}`;bindKline(s)}})}
 }
 
 /* ---------- logs ---------- */
@@ -512,7 +512,7 @@ function watchView(){
     <div class="grid two section"><div class="card"><h3>自选股信号 <span class="hint">近 10 天 · data/report/signals/</span></h3><div style="max-height:520px;overflow:auto">${sigHtml}</div></div>
     <div class="card"><h3>自选股公告 <span class="hint">近 30 天 · data/announcements/</span></h3><div style="max-height:520px;overflow:auto">${annHtml}</div></div></div>`;
   document.querySelectorAll('th[data-wsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.wsort;if(SW.k===k)SW.asc=!SW.asc;else{SW.k=k;SW.asc=k==='name'}render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
+  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
   bindPop();
 }
 
@@ -626,7 +626,7 @@ function coreView(){
   $('#view').innerHTML=h;
   document.querySelectorAll('[data-cf]').forEach(el=>el.onclick=()=>{CF.f=el.dataset.cf;render(true)});
   document.querySelectorAll('th[data-csort]').forEach(el=>el.onclick=()=>{const k=el.dataset.csort;if(CF.k===k)CF.asc=!CF.asc;else{CF.k=k;CF.asc=false}render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
+  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
 }
 
 /* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
@@ -651,16 +651,29 @@ function sectorFlowCard(){
 }
 
 /* ---------------- router ---------------- */
-function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops','service','settings'].includes(tab)?tab:'overview',code:arg,arg}}
+/* 股市追踪 = 个股详情 / 自选股 / 长线 & 政策 三个子页签：#track/stock/<代码>、#track/watch、#track/core */
+const TRACK_SUBS=[['stock','个股详情'],['watch','自选股'],['core','长线 & 政策']];
+function currentRoute(){return routeOf(location.hash)}
+function routeOf(hash){
+  const [tab,a,b]=(hash.slice(1)||'overview').split('/');
+  const t=['overview','track','logs','ops','service','settings'].includes(tab)?tab:'overview';
+  if(t!=='track')return {tab:t,arg:a,code:a,key:t};
+  const sub=TRACK_SUBS.some(([k])=>k===a)?a:'stock';
+  return {tab:t,sub,code:sub==='stock'?b:undefined,arg:b,key:'track/'+sub};
+}
+const subTabs=sub=>`<div class="subtabs">${TRACK_SUBS.map(([k,l])=>`<a href="#track/${k}" class="${k===sub?'on':''}">${l}</a>`).join('')}</div>`;
 function render(soft){
   const r=currentRoute();
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.tab===r.tab));
   renderIndices();
   const y=window.scrollY;
   if(r.tab==='overview')overview();
-  else if(r.tab==='stock')stockView(r.code||allS[0]&&allS[0].code);
-  else if(r.tab==='watch')watchView();
-  else if(r.tab==='core')coreView();
+  else if(r.tab==='track'){
+    if(r.sub==='stock')stockView(r.code||allS[0]&&allS[0].code);
+    else if(r.sub==='watch')watchView();
+    else coreView();
+    $('#view').insertAdjacentHTML('afterbegin',subTabs(r.sub));
+  }
   else if(r.tab==='logs'){if(soft)return;logsView(r.arg)}
   else if(r.tab==='ops'){if(soft)return;opsView()}
   else if(r.tab==='service'){if(soft)return;window.FW_SERVICE($('#view'))}
@@ -669,21 +682,22 @@ function render(soft){
 }
 let lastRoute=location.hash;
 window.addEventListener('hashchange',()=>{
-  const prev=(lastRoute.slice(1)||'overview').split('/')[0],tab=currentRoute().tab;
-  if(prev==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
+  const pr=routeOf(lastRoute),prev=pr.key,prevTab=pr.tab;
+  const tab=currentRoute().tab,key=currentRoute().key;
+  if(prevTab==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
     history.replaceState(null,'',lastRoute);return}
   lastRoute=location.hash;
   render(false);
-  if(tab!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期）不跳回顶部
+  if(key!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期、个股）不跳回顶部
   syncData();
 });
 
 /* ---------------- 接口数据同步 ---------------- */
-const TAB_SECTIONS={overview:['portfolio','core'],stock:['portfolio','core','logs'],watch:['watch','core','portfolio'],
-  core:['core','portfolio'],logs:['logs'],ops:['operations','logs']};
+const TAB_SECTIONS={overview:['portfolio','core'],'track/stock':['portfolio','core','logs'],'track/watch':['watch','core','portfolio'],
+  'track/core':['core','portfolio'],logs:['logs'],ops:['operations','logs']};
 let syncing=false;
 async function syncData(){
-  const tab=currentRoute().tab,need=TAB_SECTIONS[tab];
+  const tab=currentRoute().key,need=TAB_SECTIONS[tab];
   if(!need||syncing)return;
   syncing=true;
   let changed=[];
@@ -692,7 +706,7 @@ async function syncData(){
   renderFoot();
   if(!changed.length)return;
   if(changed.includes('portfolio'))applyPortfolio();
-  if(currentRoute().tab!==tab)return;
+  if(currentRoute().key!==tab)return;
   if(tab==='logs'||tab==='ops'){const y=window.scrollY;render(false);window.scrollTo(0,y)}else render(true);
 }
 function renderFoot(){

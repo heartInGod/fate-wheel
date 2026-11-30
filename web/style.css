@@ -51,6 +51,9 @@ td.l,th.l{text-align:left}
 tbody tr:last-child td{border-bottom:none}
 .hold tbody tr{cursor:pointer}.hold tbody tr:hover{background:#f8faff}
 .name b{font-weight:600}.name .code{font-size:12px;color:var(--sub);margin-left:6px}
+.subtabs{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.subtabs a{padding:8px 14px;color:var(--sub);font-size:14px;border-bottom:2px solid transparent;margin-bottom:-1px;text-decoration:none}
+.subtabs a:hover{color:var(--ink);text-decoration:none}.subtabs a.on{color:var(--ink);font-weight:600;border-bottom-color:var(--accent,#4f46e5)}
 .stance{max-width:260px;overflow:hidden;text-overflow:ellipsis;color:var(--sub);font-size:12px}
 .stance.pop{cursor:zoom-in}.stance.pop:hover{color:var(--ink)}
 .popover{position:fixed;z-index:60;max-width:440px;max-height:60vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.16);padding:12px 14px;font-size:13px;line-height:1.65;color:var(--ink);white-space:pre-wrap;cursor:text}

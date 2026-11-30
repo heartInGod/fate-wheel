@@ -3,7 +3,7 @@
 
   portfolio   账户、行情快照、大盘脉搏、两仓、持仓（含日 K / 资料 / 公告 / 前提）、候选区
   watch       自选股（快照行情 / 技术位 / 近 30 天公告 / 近 10 天自选信号）
-  core        「长线 & 政策」：data/derived/core_auto.json + 最新一期政策信号报告
+  core        「股市追踪 · 长线 & 政策」：data/derived/core_auto.json + 最新一期政策信号报告
   logs        分析日志 data/report/yyyyMMdd.md（按时点分段）+ 提醒
   operations  成交记录 data/portfolio/operations.csv
 
