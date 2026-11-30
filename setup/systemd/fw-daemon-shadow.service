@@ -1,0 +1,22 @@
+[Unit]
+Description=fate-wheel 影子后台（P4 验证：worktree single-process-daemon，mode=shadow 只记录不通知，127.0.0.1:8766）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fox
+WorkingDirectory=/home/fox/projects/fate-wheel-daemon
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+Environment=FW_SYSTEM_CONFIG=/home/fox/projects/fate-wheel-daemon/data/system.shadow.json
+Environment=PATH=/home/fox/.local/bin:/home/fox/.minimax-code/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-/home/fox/.config/fate-wheel/env
+ExecStart=/home/fox/projects/fate-wheel-daemon/.venv/bin/python main.py daemon
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
