@@ -16,7 +16,7 @@ import fw  # noqa: E402,F401
 class TempEnv(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="fwtest_")
-        cfg = {"mode": "shadow", "ledger_source": "csv", "daily_dir": os.path.join(self.tmp, "daily"),
+        cfg = {"mode": "shadow", "daily_dir": os.path.join(self.tmp, "daily"),
                "shadow_dir": os.path.join(self.tmp, "shadow"), "db_path": os.path.join(self.tmp, "fw.db")}
         self.cfg_path = os.path.join(self.tmp, "system.json")
         with open(self.cfg_path, "w", encoding="utf-8") as f:
@@ -40,3 +40,9 @@ class TempEnv(unittest.TestCase):
         cfg.update(kw)
         with open(self.cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f)
+
+    def seed_holding(self, code="600353", shares=1000, **kw):
+        """在临时 fw.db 里放一只持仓（「台账有持仓」之类的前置条件需要）。"""
+        from fw.store import db, ledger
+        with db.session() as conn:
+            return ledger.set_holding(conn, code, shares=shares, by="test", **kw)

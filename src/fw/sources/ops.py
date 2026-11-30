@@ -1,22 +1,22 @@
-"""可用数量推导：把 holdings.csv 的静态「可用数量」换算成今天真正可卖的数量。
+"""可用数量推导：把持仓表（fw.db holdings）的静态「可用数量」换算成今天真正可卖的数量。
 
 背景
 ----
 A股/境内 ETF 是 T+1：当日买入的份额次日才能卖。券商 App 里的「可用数量」是
-随交易日自动变化的，但 holdings.csv 里的「可用数量」是**某一天的手工快照**，
-一旦跨过交易日就会失真——昨天买入被冻结的部分今天已经解冻，CSV 里却还是
+随交易日自动变化的，但持仓表里的可用数量（available_base）是**某一天的快照**，
+一旦跨过交易日就会失真——昨天买入被冻结的部分今天已经解冻，快照里却还是
 昨天的数字，导致建议里给出的可卖数量被低估。
 
 本模块的解法
 ------------
-把 holdings.csv 的「可用数量」当作**基准日快照**，并用「可用基准日」列标明
-它对应哪一天；再按交易日历把基准日到今天之间**已跨过的交易日**逐日推进：
+把可用数量当作**基准日快照**，并用基准日（base_date）标明它对应哪一天；
+再按交易日历把基准日到今天之间**已跨过的交易日**逐日推进：
 
     available(today) = available(基准日) + 该期间买入并已解冻的份额
                         - 该期间卖出（卖出立即减少可用）
                         - 当日买入（当日再次冻结）
 
-operations.csv 记录基准日之后的每一笔成交（买入/卖出），是推进过程的唯一依据。
+成交流水（fw.db operations）记录基准日之后的每一笔成交（买入/卖出），是推进过程的唯一依据。
 基准日当天及之前若没有记录，则认为该期间无成交。
 
 规则细节
@@ -25,48 +25,14 @@ operations.csv 记录基准日之后的每一笔成交（买入/卖出），是�
 * 基准日之后的买入，在**下一个交易日**才解冻；卖出当日即减少可用。
 * 当日买入当日冻结，不参与解冻。
 * 港股通标的是 T+0（当日可卖），不适用冻结；QDII ETF（159659）标的是 T+0。
-* 无法确定基准日时（缺列或日期非法），退化为直接使用 CSV 里的可用数量。
+* 无法确定基准日时（未填或日期非法），退化为直接使用快照里的可用数量。
 """
-import csv
 import datetime
-import os
-import re
-
-from fw.common import ROOT
-from fw.util.datamul import data_path
-OPERATIONS_CSV = data_path("operations.csv")
 
 # T+0（当日买入即可卖）的市场类型：港股通、QDII ETF
 T0_MARKETS = ("港股通", "QDII")
 # 已知 T+0 的跨境 ETF 代码
 T0_CODES = {"159659"}
-
-_BUY_WORDS = ("买入", "买", "申购", "增持")
-_SELL_WORDS = ("卖出", "卖", "赎回", "减持")
-
-
-def _read_csv(path):
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def _norm_code(raw):
-    """把 operations.csv 里的代码规范成 holdings.csv 的写法（去掉 sh/sz/hk 前缀、保留 5/6 位）。"""
-    c = str(raw or "").strip().upper()
-    if not c:
-        return ""
-    m = re.fullmatch(r"(SH|SZ|HK)(\d+)", c)
-    if m:
-        c = m.group(2)
-    c = c.replace(".HK", "")
-    # 港股统一补成 5 位，与 holdings.csv 的 0100 一致
-    if re.fullmatch(r"\d{1,5}", c):
-        n = c.lstrip("0") or "0"
-        if len(n) <= 5 and (len(c) == 5 or c.startswith("0")) and len(n) <= 4:
-            return c.zfill(5)
-    return c
 
 
 def _parse_date(s):
@@ -79,36 +45,6 @@ def _parse_date(s):
         except ValueError:
             continue
     return None
-
-
-def _is_buy(op):
-    op = str(op or "").strip()
-    if any(w in op for w in _SELL_WORDS):
-        return False
-    return any(w in op for w in _BUY_WORDS)
-
-
-def _to_float(v):
-    try:
-        return float(str(v).replace(",", "").strip())
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def load_operations(path=OPERATIONS_CSV):
-    """读 operations.csv，归一化成 {code, date, side, qty, op, price, name, raw}。"""
-    out = []
-    for r in _read_csv(path):
-        code = _norm_code(r.get("代码"))
-        d = _parse_date(r.get("日期"))
-        qty = _to_float(r.get("数量"))
-        if not code or not d or qty <= 0:
-            continue
-        out.append({"code": code, "date": d, "side": "buy" if _is_buy(r.get("操作")) else "sell",
-                    "qty": qty, "op": (r.get("操作") or "").strip(),
-                    "price": _to_float(r.get("价格")), "name": (r.get("名称") or "").strip(),
-                    "raw": r})
-    return out
 
 
 def trading_days(codes=("sh000001",), count=40):
@@ -137,7 +73,7 @@ def trading_days(codes=("sh000001",), count=40):
 def _is_t0(row):
     """判断是否 T+0（当日买入当日可卖）。
 
-    holdings.csv 的「市场」列才是中文市场名（港股通 / QDII ETF（T+0）/ A股 / A股ETF），
+    持仓的 type（market_type）才是中文市场名（港股通 / QDII ETF（T+0）/ A股 / A股ETF），
     normalize 后的 market 字段只有 sh/sz/hk，不能用来判断。
     """
     typ = str(row.get("type") or "")
@@ -148,10 +84,10 @@ def _is_t0(row):
 
 
 def derive_available(rows, ops, days, today=None):
-    """把 holdings.csv 的静态可用数量推进到今天。
+    """把持仓的静态可用数量推进到今天。
 
     rows: [{code, market, shares, available, base_date}] —— base_date 为基准日（date 或 None）
-    ops:  load_operations() 的结果
+    ops:  [{code, date, side, qty}]（ledger.holdings_rows 从 operations 表组装）
     days: 交易日历（升序 date 列表）
     返回同结构列表，键 available / locked_today / base_available / base_date 被补齐。
     """
@@ -173,17 +109,17 @@ def derive_available(rows, ops, days, today=None):
         t0 = _is_t0(r)
 
         if not base_date or base_date not in day_set or not day_set:
-            # 没有基准日（或基准日不是交易日）→ 无法推进，沿用 CSV 原值
+            # 没有基准日（或基准日不是交易日）→ 无法推进，沿用快照原值
             out.append({**r, "locked_today": 0, "base_available": base_avail,
                         "base_date": base_date, "available_derived": False})
             continue
 
         code_ops = ops_by_code.get(code, [])
-        # 只取基准日之后的操作（基准日当天的成交已包含在 CSV 快照里）
+        # 只取基准日之后的操作（基准日当天的成交已包含在持仓快照里）
         rel = [o for o in code_ops if o["date"] > base_date]
 
         # 双轨跟踪：shares（总持仓）与 locked（T+1 冻结份额）。
-        #   基准日收盘时：shares = CSV 持仓数量，locked = shares - base_avail
+        #   基准日收盘时：shares = 快照持仓数量，locked = shares - base_avail
         #   每个交易日开盘：上一交易日的冻结份额解冻（locked 归零后只留当日买入）
         #   当日买入 → shares 增加、locked 增加；当日卖出 → shares 减少
         #   available = shares - locked

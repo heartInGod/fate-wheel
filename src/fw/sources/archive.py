@@ -3,7 +3,7 @@
   profiles/{代码}.md       公司/基金资料，每天最多刷新一次（当天已更新则跳过，force=True 强制）
   data/announcements/{代码}.md  公告档案，增量合并、按链接去重、只增不删，记录每条的「收录时间」（归档到 data/ 下）
 
-港股文件名沿用 holdings.csv 写法，如 0100.HK.md。
+港股文件名沿用持仓代码原写法，如 0100.HK.md。
 """
 import datetime
 import os
@@ -100,7 +100,7 @@ def _profile_date(path):
 
 
 def _names():
-    """代码→名称：持仓优先，其次自选股（watchlist.csv）。"""
+    """代码→名称：持仓优先，其次自选股（fw.db）。"""
     names = {w["code"]: w["name"] for w in watchlist()}
     names.update({h["code"]: h["name"] for h in holdings()})
     return names

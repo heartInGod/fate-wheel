@@ -4,7 +4,7 @@
   python3 main.py thesis list [--stale] [--json]
       列出每只持仓的定位与前提（age 天数、是否需要核实）；--stale 只看需要核实 / 缺前提 / 有待确认建议的。
   python3 main.py thesis sync
-      为 holdings.csv 里还没有条目的持仓建空条目（不删除已清仓的条目）。
+      为持仓表（fw.db）里还没有条目的持仓建空条目（不删除已清仓的条目）。
   python3 main.py thesis add CODE --text 前提 --kind 商品价格|行业|公司|宏观 [--supports 支撑的定位]
                         [--query 核实用搜索词] [--status 成立|存疑|失效|待核实] [--evidence 依据] [--source 来源] [--since 日期]
       新增一条前提（status 默认 待核实）。
@@ -15,7 +15,7 @@
   python3 main.py thesis propose CODE --stance 新定位 --reason 理由 [--apply --by 09:00]
       提出定位调整建议（pending，同一只只保留最新一条）；带 --apply 时立即执行（等同随后 apply）。
   python3 main.py thesis apply CODE [--stance 改写后的定位] [--by 09:00|张小凡]
-      把建议写入 holdings.csv「当前定位」。定位由模型自动维护：09:00 盘前 propose 后直接 apply --by 09:00，
+      把建议写入持仓的「当前定位」（fw.db holdings.stance）。定位由模型自动维护：09:00 盘前 propose 后直接 apply --by 09:00，
       不等人工确认；盘中任务、16:00 任务不得调用。
   python3 main.py thesis revert CODE [--reason 原因]
       撤回最近一次 apply，恢复原定位（张小凡不同意自动调整时用）。
@@ -31,17 +31,12 @@
 
 日期默认今天，--date YYYY-MM-DD 可指定。
 """
-import csv
 import datetime
 import json
 import os
 import sys
 
 from fw.sources import thesis as T
-
-from fw.common import ROOT
-from fw.util.datamul import data_path
-HOLDINGS = data_path("holdings.csv")
 
 
 def _opt(args, name, default=None):
@@ -60,10 +55,14 @@ def _flag(args, name):
     return False
 
 
-def _read_holdings():
-    with open(HOLDINGS, encoding="utf-8-sig", newline="") as f:
-        r = csv.DictReader(f)
-        return r.fieldnames, list(r)
+def _holdings():
+    """当前持仓 [{code, name, stance, ...}]（fw.db）。"""
+    from fw.store import ledger
+    return ledger.holdings_rows(derive=False)
+
+
+def _holding(c):
+    return next((h for h in _holdings() if T.norm(h["code"]) == c), None)
 
 
 def _save(data):
@@ -84,7 +83,7 @@ def _item(data, code, create=False):
     if it is None:
         if not create:
             sys.exit(f"thesis.json 里没有 {code}，先运行 thesis.py sync 或 add")
-        name = next((r.get("名称") for r in _read_holdings()[1] if T.norm(r.get("代码")) == c), None)
+        name = (_holding(c) or {}).get("name")
         it = data["items"][c] = {"name": name, "premises": [], "proposal": None, "history": []}
     it.setdefault("premises", [])
     it.setdefault("history", [])
@@ -100,12 +99,10 @@ def _premise(it, pid):
 
 def cmd_sync(data, args, today):
     added = []
-    for r in _read_holdings()[1]:
-        if not (r.get("代码") or "").strip():
-            continue
-        c = T.norm(r["代码"])
+    for h in _holdings():
+        c = T.norm(h["code"])
         if c not in data["items"]:
-            data["items"][c] = {"name": r.get("名称"), "premises": [], "proposal": None, "history": []}
+            data["items"][c] = {"name": h.get("name"), "premises": [], "proposal": None, "history": []}
             added.append(c)
     _save(data)
     print(f"已同步，新建 {len(added)} 条：{', '.join(added) or '无'}")
@@ -170,7 +167,7 @@ def cmd_propose(data, args, today):
     if not stance or not reason:
         sys.exit("缺少 --stance 或 --reason")
     c, it = _item(data, code, create=True)
-    cur = next((r.get("当前定位") for r in _read_holdings()[1] if T.norm(r.get("代码")) == c), None)
+    cur = (_holding(c) or {}).get("stance")
     if cur == stance:
         sys.exit("建议与当前定位相同，无需提出")
     it["proposal"] = {"stance": stance, "from": cur, "reason": reason, "date": today, "status": "pending"}
@@ -189,22 +186,8 @@ def cmd_apply(data, args, today):
     stance = _opt(args, "--stance") or prop.get("stance")
     if not stance:
         sys.exit("没有待确认的建议，可用 --stance 直接指定")
-    fields, rows = _read_holdings()
-    hit = None
-    for r in rows:
-        if T.norm(r.get("代码")) == c:
-            hit = r
-    if hit is None:
-        sys.exit(f"holdings.csv 里没有 {code}")
-    old = hit.get("当前定位")
-    hit["当前定位"] = stance
-    tmp = HOLDINGS + ".tmp"
-    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
-        w.writeheader()
-        w.writerows(rows)
-    os.replace(tmp, HOLDINGS)
     by = _opt(args, "--by") or "张小凡"
+    old = _write_stance(c, stance, by)
     if prop:
         prop.update({"status": "applied", "applied": today, "stance": stance, "by": by})
     it["history"].append({"at": _now(), "op": "apply", "from": old, "stance": stance, "by": by,
@@ -213,20 +196,13 @@ def cmd_apply(data, args, today):
     print(f"{c} {it.get('name')} 定位已更新（{by}）：{old} → {stance}")
 
 
-def _write_stance(c, stance):
-    fields, rows = _read_holdings()
-    hit = next((r for r in rows if T.norm(r.get("代码")) == c), None)
-    if hit is None:
-        sys.exit(f"holdings.csv 里没有 {c}")
-    old = hit.get("当前定位")
-    hit["当前定位"] = stance
-    tmp = HOLDINGS + ".tmp"
-    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
-        w.writeheader()
-        w.writerows(rows)
-    os.replace(tmp, HOLDINGS)
-    return old
+def _write_stance(c, stance, by="张小凡"):
+    from fw.store import db, ledger
+    with db.session() as conn:
+        try:
+            return ledger.set_stance(conn, c, stance, by=f"thesis:{by}")
+        except KeyError:
+            sys.exit(f"持仓里没有 {c}")
 
 
 def cmd_revert(data, args, today):
@@ -314,14 +290,12 @@ def cmd_list(data, args, today):
     only_stale, as_json = _flag(args, "--stale"), _flag(args, "--json")
     d = datetime.date.fromisoformat(today)
     out = []
-    for r in _read_holdings()[1]:
-        if not (r.get("代码") or "").strip():
-            continue
-        c = T.norm(r["代码"])
+    for h in _holdings():
+        c = T.norm(h["code"])
         s = T.summary(c, data, d)
         if only_stale and not (s["stale"] or s["missing"] or s["proposal"] or s["invalid"]):
             continue
-        out.append({"code": c, "name": r.get("名称"), "stance": r.get("当前定位"), **s})
+        out.append({"code": c, "name": h.get("name"), "stance": h.get("stance"), **s})
     if as_json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return

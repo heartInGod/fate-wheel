@@ -7,7 +7,6 @@ python3 main.py portfolio nav --date YYYY-MM-DD --assets N --external-flow N --s
 净值需显式逐日资产与外部资金流；不会把重复账户缓存当真实历史净值。
 """
 import argparse
-import csv
 import datetime as dt
 import fcntl
 import json

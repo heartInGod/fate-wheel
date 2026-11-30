@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""记录一笔成交到 operations.csv。
+"""记录一笔实际成交到 fw.db（operations 表）。
 
 用法：
-  python3 main.py record-op 买入 600353 500 19.80
-  python3 main.py record-op 卖出 600353 1000 19.50 --note 止损
-  python3 main.py record-op 买入 0100.HK 10 160.0
+  fw record-op 买入 600353 500 19.80
+  fw record-op 卖出 600353 1000 19.50 --note 止损
+  fw record-op 买入 0100.HK 10 160.0 --date 2026-11-27 --time 10:15
 
 参数：
   操作   买入/卖出（含 买/卖/申购/赎回/增持/减持）
@@ -12,100 +12,66 @@
   数量   股数
   价格   成交价
   --note 备注（可选）
+  --date YYYY-MM-DD（可选，默认今天）
   --time HH:MM（可选，默认当前时间）
+  --advice 建议 ID（可选，关联后累计到该建议的已成交数量）
+  --force 卖出时不校验可卖数量（补录已发生、但持仓快照还没更新的真实成交）
 
-记录后，holdings.csv 的可用数量会由 datasources.ops 按 T+1 规则自动推导，
-无需手工改「可用数量」列；但「持仓数量」列仍需同步更新（可用 --sync 自动改）。
+记录后可用数量由 fw.sources.ops 按 T+1 规则自动推导；持仓数量的券商快照仍需用
+`fw store holding set 代码 --shares 数量 --available 可用 --base-date 日期` 同步。
 """
-import csv
 import datetime
-import os
 import sys
 
-from fw.common import ROOT
-from fw.util.datamul import data_path
-OPERATIONS_CSV = data_path("operations.csv")
-HOLDINGS_CSV = data_path("holdings.csv")
-
-HEADER = ["日期", "时间", "操作", "名称", "代码", "数量", "价格", "备注"]
+_SELL = ("卖", "赎回", "减持")
 
 
-def _norm_code(raw):
-    c = str(raw or "").strip().upper()
-    if len(c) == 8 and c[:2] in ("SH", "SZ", "HK") and c[2:].isdigit():
-        c = c[2:]
-    c = c.replace(".HK", "")
-    if c.isdigit() and len(c) <= 5 and c.startswith("0"):
-        return c.zfill(5)
-    return c
-
-
-def _read_csv(path):
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def find_holding(code):
-    for r in _read_csv(HOLDINGS_CSV):
-        if _norm_code(r.get("代码")) == code:
-            return r
+def _opt(args, name):
+    if name in args:
+        i = args.index(name)
+        v = args[i + 1] if i + 1 < len(args) else None
+        del args[i:i + 2]
+        return v
     return None
 
 
 def main():
+    from fw.store import db, ledger
     args = sys.argv[1:]
-    note = ""
-    when = None
-    if "--note" in args:
-        i = args.index("--note")
-        note = args[i + 1] if i + 1 < len(args) else ""
-        del args[i:i + 2]
-    if "--time" in args:
-        i = args.index("--time")
-        when = args[i + 1] if i + 1 < len(args) else None
-        del args[i:i + 2]
-
+    note, when, day, advice = _opt(args, "--note"), _opt(args, "--time"), _opt(args, "--date"), _opt(args, "--advice")
+    force = "--force" in args
+    if force:
+        args.remove("--force")
     if len(args) < 4:
         print(__doc__)
         sys.exit(1)
 
-    op, code_raw, qty_s, price_s = args[0], args[1], args[2], args[3]
-    code = _norm_code(code_raw)
+    op, code_raw, qty_s, price_s = args[:4]
     try:
-        qty = float(qty_s)
-        price = float(price_s)
+        qty, price = float(qty_s), float(price_s)
     except ValueError:
-        print("数量和价格必须是数字")
-        sys.exit(1)
-
-    if any(w in op for w in ("卖", "赎回", "减持")):
-        op_out = op if op in ("买入", "卖出") else ("卖出" if "卖" in op or "减持" in op or "赎回" in op else "买入")
-    else:
-        op_out = op if op in ("买入", "卖出") else "买入"
-
-    holding = find_holding(code)
-    name = holding.get("名称") if holding else ""
-    if not name:
-        print(f"⚠️  在 holdings.csv 里找不到 {code}，名称留空")
-
-    today = datetime.date.today().strftime("%Y-%m-%d")
+        sys.exit("数量和价格必须是数字")
+    side = "sell" if any(w in op for w in _SELL) else "buy"
+    day = day or datetime.date.today().isoformat()
     tm = when or datetime.datetime.now().strftime("%H:%M")
 
-    exists = os.path.exists(OPERATIONS_CSV)
-    with open(OPERATIONS_CSV, "a", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f)
-        if not exists:
-            w.writerow(HEADER)
-        w.writerow([today, tm, op_out, name, code, f"{qty:g}", f"{price:g}", note])
+    with db.session() as conn:
+        try:
+            rid = ledger.add_operation(conn, trade_date=day, trade_time=tm, side=side, code=code_raw, qty=qty, price=price,
+                                       note=note or None, advice_id=advice, by="record-op", check_available=not force)
+        except ValueError as e:
+            sys.exit(f"未记录：{e}")
+        row = db.one(conn, "SELECT * FROM operations WHERE id=?", (rid,))
+        held = db.one(conn, "SELECT shares, base_date FROM holdings WHERE code=?", (row["code"],))
 
-    print(f"✅ 已记录 {today} {tm} {op_out} {name or code} {qty:g} 股 @ {price:g}"
+    print(f"✅ 已记录 #{rid} {row['trade_date']} {tm} {row['op_text']} {row['name'] or row['code']} {qty:g} 股 @ {price:g}"
           + (f"（{note}）" if note else ""))
-
-    if holding:
-        print(f"   提示：记得把 holdings.csv 里 {code} 的「持仓数量」同步为最新值"
-              f"（当前 {holding.get('持仓数量')}），并把「可用基准日」更新为 {today}")
+    if held:
+        print(f"   提示：券商持仓变化后用 fw store holding set {row['code']} --shares 新数量 --available 可用 --base-date 日期 "
+              f"同步快照（当前 {held['shares']:g}，基准日 {held['base_date'] or '-'}）")
+    else:
+        print(f"   提示：{row['code']} 还不在持仓表，新建仓后用 fw store holding set {row['code']} --shares 数量 --cost 成本 "
+              f"--market 市场 --base-date 日期 登记")
 
 
 if __name__ == "__main__":

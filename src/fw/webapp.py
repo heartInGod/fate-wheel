@@ -51,8 +51,6 @@ def url() -> str:
 def _v_system(doc, _tmp):
     if doc.get("mode") not in ("live", "shadow"):
         raise ValueError("mode 只能是 live 或 shadow")
-    if doc.get("ledger_source") not in ("csv", "sqlite"):
-        raise ValueError("ledger_source 只能是 csv 或 sqlite")
     for k in ("shadow_dir", "daily_dir", "db_path", "prefect_api"):
         if not isinstance(doc.get(k), str) or not doc[k]:
             raise ValueError(f"缺少 {k}")

@@ -1,7 +1,6 @@
 {
-  "_comment": "fate-wheel 运行配置（说明见 setup/README.md；各 flow 的日历 / 截止时间 / 去重 / 前置条件在 config/guards.json）。mode：live 正式运行 / shadow 并行验证（不发通知、日志写 data/shadow/、不写线上文件）。ledger_source：csv（CSV 为台账真源）/ sqlite（fw.db 为真源）。改 mode 后运行 fw flows deploy。web：控制台网页服务（fw-web）的监听地址与端口，只允许本机。",
+  "_comment": "fate-wheel 运行配置（说明见 setup/README.md；各 flow 的日历 / 截止时间 / 去重 / 前置条件在 config/guards.json）。mode：live 正式运行 / shadow 并行验证（不发通知、日志写 data/shadow/、不写线上文件）。台账（持仓 / 账户 / 成交 / 自选股）在 db_path 指向的 SQLite（唯一真源）。改 mode 后运行 fw flows deploy。web：控制台网页服务（fw-web）的监听地址与端口，只允许本机。",
   "mode": "live",
-  "ledger_source": "csv",
   "shadow_dir": "data/shadow",
   "daily_dir": "data/daily",
   "db_path": "data/fw.db",

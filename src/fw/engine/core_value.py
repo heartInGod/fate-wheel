@@ -154,18 +154,71 @@ def _dc(report, flt, cols="ALL", size=20, sort=None):
     return ((j.get("result") or {}).get("data")) or []
 
 
-def fetch_quotes(codes):
-    """东方财富批量行情 + 估值：现价、PE(TTM)、PB、总市值、行业、最新报告期 ROE/营收/净利同比、负债率。"""
-    out = {}
+def fetch_quotes(codes, notes=None):
+    """批量行情 + 估值：现价、PE(TTM)、PB、总市值、行业、负债率。
+    主源东方财富 push2 ulist；push2 不可用或缺代码时，缺的部分走腾讯行情（现价 / PE / PB / 总市值）
+    + 东财数据中心（行业：季报表 industry_heat.fetch_period；负债率：RPT_F10_FINANCE_MAINFINADATA）。
+    两路都拿不到才抛 DataSourceError；用了回退时往 notes 里记一句。"""
+    out, east_err = {}, None
     secids = [("1." if c[0] in "569" else "0.") + c for c in codes]
-    for i in range(0, len(secids), 80):
-        j = http_json("https://push2.eastmoney.com/api/qt/ulist.np/get", params={
-            "fltt": "2", "secids": ",".join(secids[i:i + 80]),
-            "fields": "f12,f14,f2,f20,f23,f37,f41,f46,f57,f100,f115"}, timeout=20, retries=2)
-        for d in ((j.get("data") or {}).get("diff")) or []:
-            out[d["f12"]] = {"name": d.get("f14"), "price": _f(d.get("f2")), "cap_yi": (_f(d.get("f20")) or 0) / 1e8,
-                             "pb": _f(d.get("f23")), "pe_ttm": _f(d.get("f115")), "industry": d.get("f100"),
-                             "debt_pct": _f(d.get("f57"))}
+    try:
+        for i in range(0, len(secids), 80):
+            j = http_json("https://push2.eastmoney.com/api/qt/ulist.np/get", params={
+                "fltt": "2", "secids": ",".join(secids[i:i + 80]),
+                "fields": "f12,f14,f2,f20,f23,f37,f41,f46,f57,f100,f115"}, timeout=20, retries=2)
+            for d in ((j.get("data") or {}).get("diff")) or []:
+                out[d["f12"]] = {"name": d.get("f14"), "price": _f(d.get("f2")), "cap_yi": (_f(d.get("f20")) or 0) / 1e8,
+                                 "pb": _f(d.get("f23")), "pe_ttm": _f(d.get("f115")), "industry": d.get("f100"),
+                                 "debt_pct": _f(d.get("f57"))}
+    except DataSourceError as e:
+        east_err = e
+    miss = [c for c in codes if c not in out]
+    if miss:
+        got = _quotes_fallback(miss)
+        out.update(got)
+        if notes is not None and got:
+            why = f"东财 push2 不可用（{str(east_err)[:60]}）" if east_err else "东财 push2 缺代码"
+            notes.append(f"行情/估值：{why}，{len(got)} 只改用腾讯行情 + 东财数据中心（行业、负债率）")
+    if not out and east_err:
+        raise east_err
+    return out
+
+
+def _quotes_fallback(codes):
+    """腾讯实时行情（现价、PE TTM、PB、总市值）+ 东财数据中心（最新季报行业、资产负债率）。单项失败留空，不臆造。"""
+    from fw.sources.quotes import realtime_quotes
+    out = {}
+    for i in range(0, len(codes), 60):
+        try:
+            rows = realtime_quotes(codes[i:i + 60])
+        except DataSourceError:
+            continue
+        for r in rows:
+            if r.get("error") or not r.get("price"):
+                continue
+            out[r["code"]] = {"name": r.get("name"), "price": r["price"], "cap_yi": r.get("total_mv_yi") or 0,
+                              "pb": r.get("pb"), "pe_ttm": r.get("pe_ttm"), "industry": None, "debt_pct": None,
+                              "source": "tencent"}
+    if not out:
+        return out
+    try:
+        _, _, q, _ = ih.periods()
+        fin = ih.fetch_period(q)
+        for c, x in out.items():
+            x["industry"] = (fin.get(c) or [None, None, None])[2]
+    except (DataSourceError, OSError, ValueError, KeyError):
+        pass
+    cs = list(out)
+    for i in range(0, len(cs), 50):
+        flt = "(SECURITY_CODE in (" + ",".join(f'"{c}"' for c in cs[i:i + 50]) + "))"
+        try:
+            rows = _dc("RPT_F10_FINANCE_MAINFINADATA", flt, "SECURITY_CODE,REPORT_DATE,ZCFZL", 50 * 4, "REPORT_DATE")
+        except DataSourceError:
+            continue
+        for r in rows:   # 按报告期降序，取每只最新一期
+            x = out.get(r.get("SECURITY_CODE"))
+            if x is not None and x["debt_pct"] is None and _f(r.get("ZCFZL")) is not None:
+                x["debt_pct"] = round(_f(r["ZCFZL"]), 2)
     return out
 
 
@@ -304,7 +357,7 @@ def zone_of(price, target, cfg):
 
 def breakeven(cost, shares, code, incl_buy=True):
     """保本价：按这个价卖出，扣掉卖出费用（佣金/印花税/过户费）后正好收回持仓成本。
-    incl_buy=True 表示 holdings.csv 的成本价已含买入费用（券商口径）；False 时再补一笔买入费用。"""
+    incl_buy=True 表示持仓的成本价已含买入费用（券商口径）；False 时再补一笔买入费用。"""
     if not cost or not shares or cost <= 0 or shares <= 0:
         return None
     basis = cost * shares + (0 if incl_buy else fees.one_way(cost * shares, code, 1))
@@ -440,7 +493,7 @@ def load_snapshot():
 
 
 def positions_and_account():
-    """持仓市值优先用最近的快照（已含港币折算），没有就用 holdings.csv × 最新价。"""
+    """持仓市值优先用最近的快照（已含港币折算），没有就用持仓表 × 最新价。"""
     from fw.sources import holdings as H
     snap = load_snapshot()
     acc = snap.get("account") or H.account()
@@ -460,12 +513,8 @@ def positions_and_account():
 
 
 def watch_codes():
-    import csv
-    try:
-        with open(data_path("watchlist.csv"), encoding="utf-8-sig") as f:
-            return [(r.get("代码") or "").strip() for r in csv.DictReader(f) if (r.get("代码") or "").strip()]
-    except OSError:
-        return []
+    from fw.store import ledger
+    return [w["code"] for w in ledger.watchlist_rows()]
 
 
 def is_stock(code, p=None):
@@ -545,7 +594,7 @@ def review(params, dry=False):
     errors = []
     quotes = {}
     try:
-        quotes = fetch_quotes(codes)
+        quotes = fetch_quotes(codes, notes=errors)
     except DataSourceError as e:
         errors.append(f"行情/估值：{e}")
     icfg = ih.cfg_of(sc.get("core"))

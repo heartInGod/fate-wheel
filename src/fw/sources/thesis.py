@@ -1,6 +1,6 @@
 """持仓定位前提（thesis.json）：把「当前定位」背后的基本面判断拆出来，带日期、依据和状态，按期复核。
 
-holdings.csv 的「当前定位」只写操作纪律（如「只做T不加仓」），由 09:00 盘前按模型分析自动维护（propose + apply，张小凡可 revert）；
+持仓的「当前定位」（fw.db holdings.stance）只写操作纪律（如「只做T不加仓」），由 09:00 盘前按模型分析自动维护（propose + apply，张小凡可 revert）；
 定位依赖的基本面判断（如「钨价下行」「Q3 环比 -22%」）写在 thesis.json 的 premises 里：
 
   {"stale_days": {"商品价格": 7, "行业": 14, "公司": 30, "宏观": 14, "default": 14},

@@ -23,7 +23,7 @@
 
 ## 数据与文件约束
 
-- 台账真源 `data/portfolio/holdings.csv`、`account.csv`、`operations.csv`：只经 `fw record-op` 或人工修改；`thesis.json` 只经 `fw thesis ...` 写。
+- 台账（持仓、账户、成交、自选股）唯一真源是 `data/fw.db`（SQLite），不再有台账 CSV：只经 `fw record-op`、`fw store holding|account|op ...` 或代码里的 `fw.store.ledger` 写入，不要直接改库、不要新建 CSV 存服务端数据；`thesis.json` 只经 `fw thesis ...` 写。人要看表格用 `fw store export-csv` 导出只读副本。
 - 人维护的规则参数：`data/config/*`（含 `rules_params.json`）——Agent 不改；`data/derived/rules_auto.json`、`core_auto.json` 由 `calibrate` / `core review` 生成，不手改。
 - 业务日志 `data/report/yyyyMMdd.md` **只追加**，不改已有内容。
 - 缺口指标不臆造：接口不可用时写明「接口不可用」，不要填猜测值。

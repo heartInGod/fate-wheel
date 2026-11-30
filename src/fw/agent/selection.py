@@ -5,7 +5,7 @@
 3. verdict  按批给完整信号卡，逐只给 selection_verdict（select / watch / reject，含 sleeve、兑现周期、预期收益、首批区间、计划种子）；
             可 request / analyze；校验：覆盖本批、select 的字段完整、证据键存在。
 4. final    模型看全部 select / watch 结论 + 两仓额度 + 现有持仓，按 1:1 分别定两仓名单（合计 watch_size 只）。
-5. write    原子替换 watchlist.csv + history/<日>.json + 执行计划（planning）+ 业务日志 + 通知。
+5. write    整体替换 fw.db 自选股表 + history/<日>.json + 执行计划（planning）+ 业务日志 + 通知。
 任一 LLM 阶段失败：不替换名单（保留旧名单），发告警。
 """
 from __future__ import annotations

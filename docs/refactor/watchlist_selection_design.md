@@ -66,7 +66,7 @@
   ├─ 3. compress            信息压缩 unchanged / brief / full（三档都保留在模型视野）
   ├─ 4. analyze_candidates  逐批调 LLM，每只产出 selection_verdict（含 sleeve 与兑现周期）
   ├─ 5. aggregate           按 1:1 资金比例分别聚合长线/短线各一组候选
-  └─ 6. write_watchlist     原子替换 watchlist.csv + 写 history/<日期>.json
+  └─ 6. write_watchlist     整体替换 fw.db watchlist 表 + 写 history/<日期>.json
 ```
 
 `stock_selection` 只更新观察池，不产生交易动作。买入动作由盘前/盘中 flow 的 LLM 决策产生，按 verdict 的 `sleeve` 写 `core` 或 `trade`，并校验两仓资金 1:1 的额度。
@@ -282,7 +282,7 @@ v0.6 的 `entry_zone` 只回答「在哪里买」，没回答「买不到怎么�
 
 ## 7. 观察股落盘
 
-- 新名单写 `data/watchlist/watchlist.csv`，原子替换并备份 `.bak`。
+- 新名单在一个事务里整体替换 fw.db 的 `watchlist` 表（落选的旧行置 `active=0` 保留可追溯；2026-11-30 前为 `data/watchlist/watchlist.csv`）。
 - 列结构保持兼容：`代码,名称,行业,加入日期,来源,关注要点`；`来源` 写 `weekly-select-YYYYMMDD`，`关注要点` 写 sleeve、兑现周期与理由摘要。
 - 同时写 `data/watchlist/history/<日期>.json`，记录候选、verdict、入选/淘汰原因、sleeve 与兑现预期，可回溯。
 - 旧名单整体移除，不保留混合池；`sources/watchlist.watchlist()` 读取逻辑不变，盘前/盘中自动使用新名单。

@@ -12,11 +12,12 @@
   fw ctl run premarket [--date D] [--force] [--no-llm] [--local]
   fw ctl decisions [--date D]          当天决策与校验结果
   fw step compute --date D             单步排障（overnight/archives/main/compute/gate/context/research/decide/intraday/review）
-  fw store status|import|reconcile|export-csv|backup
+  fw store status|holding|account|op|reconcile|import|export-csv|backup   台账在 data/fw.db（SQLite，唯一真源）
   fw flows deploy                      注册/更新 Prefect 部署
 
 台账录入：
-  fw record-op 买入 600353 500 19.80   记一笔成交到 operations.csv
+  fw record-op 买入 600353 500 19.80   记一笔成交（写 fw.db）
+  fw store holding set|rm|list ...     按券商快照维护持仓；fw store account set 总资产 ... 记账户快照
   fw thesis list|check|propose ...     维护持仓定位与前提（thesis.json 只经此命令写）
 
 规则引擎与工具（收盘 flow 也会调用）：
@@ -39,11 +40,11 @@ COMMANDS = {
     "stop":      ("fw.service", "关闭服务"),
     "view":      ("fw.service", "打开控制台"),
     "web":       ("fw.webapp", "控制台网页服务（页面与数据接口、系统配置、触发 flow、重启服务；只监听 127.0.0.1）"),
-    "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
+    "store":     ("fw.cli", "SQLite 台账：status / holding / account set / op add / reconcile / import / export-csv / backup"),
     "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
     "flows":     ("fw.cli", "Prefect 部署：deploy"),
     "step":      ("fw.cli", "单步排障：overnight / archives / main / compute / gate / context / research / decide / intraday / review"),
-    "record-op": ("fw.tools.record_op", "记一笔实际成交到 operations.csv"),
+    "record-op": ("fw.tools.record_op", "记一笔实际成交（写 fw.db）"),
     "thesis":    ("fw.tools.thesis_cli", "维护持仓定位与前提（thesis.json）"),
     "evaluate":  ("fw.engine.evaluate", "规则引擎信号的收盘评估"),
     "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
@@ -138,6 +139,8 @@ def _run_logged(cmd, args, fn):
             rc = result
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        if e.code is not None and not isinstance(e.code, int):
+            print(e.code, file=sys.stderr)   # sys.exit("提示") 的文字要让人看到
     except BaseException as e:
         log.error("ERROR %s 未捕获异常: %s: %s", cmd, type(e).__name__, e, exc_info=True, extra={"file_only": True})
         logroll.ops_flush()

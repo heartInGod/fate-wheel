@@ -1,24 +1,20 @@
-"""自选股（观察名单）：watchlist.csv + 按天缓存的技术位 + 快照用精简行情。
+"""自选股（观察名单）：fw.db watchlist 表 + 按天缓存的技术位 + 快照用精简行情。
 
-watchlist.csv 列：代码,名称,行业,加入日期,来源,关注要点（由人维护，定时任务只读）。
+名单字段：代码,名称,行业,加入日期,来源,关注要点；由周度选股整体替换（fw.store.watchlist），这里只读。
 自选股不是持仓，只用来找买点（👀自选低吸 / 👀自选突破），见 docs/rules.md「自选股」。
 
 技术位只用「今天之前」的日 K 计算（盘中 K 线最后一根是今天，会被剔除），
 所以 high20/low20/ma* 都是昨天收盘时的值，盘中拿现价/日内高低去比较不会自我包含。
 每天第一次调用时拉取并写 cache/watch_tech.json，之后同一天直接读缓存（盘中每 10 分钟不再拉 30 次 K 线）。
 """
-import csv
 import datetime
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 
 from . import quotes
-from ._http import normalize
 from .holdings import ROOT
-from fw.util.datamul import data_path
 
-WATCHLIST_CSV = data_path("watchlist.csv")
 TECH_CACHE = os.path.join(ROOT, "cache", "watch_tech.json")
 
 ROW_KEYS = ("code", "name", "price", "pct", "change", "high", "low", "open", "prev_close", "volume_ratio",
@@ -27,19 +23,9 @@ ROW_KEYS = ("code", "name", "price", "pct", "change", "high", "low", "open", "pr
 
 
 def watchlist():
-    """读取 watchlist.csv → [{code,name,industry,added,source,focus}]；文件不存在返回空列表。"""
-    if not os.path.exists(WATCHLIST_CSV):
-        return []
-    with open(WATCHLIST_CSV, encoding="utf-8-sig", newline="") as f:
-        out = []
-        for r in csv.DictReader(f):
-            c = (r.get("代码") or "").strip()
-            if not c:
-                continue
-            out.append({"code": normalize(c)["code"], "name": (r.get("名称") or "").strip(),
-                        "industry": (r.get("行业") or "").strip(), "added": (r.get("加入日期") or "").strip(),
-                        "source": (r.get("来源") or "").strip(), "focus": (r.get("关注要点") or "").strip()})
-        return out
+    """当前自选股 → [{code,name,industry,added,source,focus}]；没有时返回空列表。"""
+    from fw.store import ledger
+    return ledger.watchlist_rows()
 
 
 def _tech_one(code, today):

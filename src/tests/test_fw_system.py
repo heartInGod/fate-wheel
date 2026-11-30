@@ -14,46 +14,85 @@ from fw import schema as SC  # noqa: E402
 
 
 class StoreTest(TempEnv):
-    def test_import_idempotent_and_export_roundtrip(self):
-        from fw.store import db, ledger
-        r1 = ledger.import_all(by="test")
-        r2 = ledger.import_all(by="test")
-        self.assertEqual(r2["operations_added"], 0)
-        self.assertEqual(r2["signal_events_added"], 0)
-        self.assertEqual(r1["holdings"], r2["holdings"])
-        out = ledger.export_csv(os.path.join(self.tmp, "exp"))
-        import csv
+    def setUp(self):
+        super().setUp()
+        p = mock.patch("fw.sources.ops.trading_days", return_value=[dt.date(2026, 11, 26), dt.date(2026, 11, 27)])
+        p.start()
+        self.addCleanup(p.stop)
 
-        def norm(p):
-            rows = []
-            for row in csv.reader(open(p, encoding="utf-8-sig")):
-                rows.append([str(float(x.replace(",", ""))) if x.replace(".", "", 1).replace("-", "", 1).isdigit() else x.strip()
-                             for x in row])
-            return rows
-        for p in out:
-            self.assertEqual(norm(p), norm(getattr(ledger, os.path.basename(p).split(".")[0].upper() + "_CSV")),
-                             os.path.basename(p))
+    def test_holdings_operations_account_roundtrip(self):
+        from fw.store import db, ledger
+        with db.session() as conn:
+            with self.assertRaises(ValueError):
+                ledger.set_holding(conn, "600353", cost=19.8)                       # 新建必须给持仓数量
+            with self.assertRaises(ValueError):
+                ledger.set_holding(conn, "600353", shares=100, available_base=200)
+            h = ledger.set_holding(conn, "sh600353", name="旭光电子", market_type="A股", shares=3000, available_base=1500,
+                                   cost=19.8, base_date="2026-11-26", stance="只做T", by="test")
+            self.assertEqual(h["code"], "600353")
+            ledger.set_holding(conn, "0100.HK", name="MINIMAX", market_type="港股通", shares=60, cost=160, currency="HKD")
+            ledger.set_holding(conn, "600353", cost=19.5)                           # 只改给出的字段
+            rows = ledger.holdings_rows(conn, derive=False)
+            self.assertEqual([r["code"] for r in rows], ["600353", "00100"])
+            self.assertEqual((rows[0]["shares"], rows[0]["available"], rows[0]["cost"], rows[0]["stance"]), (3000, 1500, 19.5, "只做T"))
+            self.assertEqual(rows[0]["base_date"], dt.date(2026, 11, 26))
+            self.assertEqual(rows[1]["available"], 60)                              # 可用默认等于持仓
+
+            # T+1 推导：基准日冻结的 1500 次日解冻
+            self.assertEqual(ledger.holdings_rows(conn, today=dt.date(2026, 11, 27))[0]["available"], 3000)
+            with self.assertRaises(ValueError):
+                ledger.add_operation(conn, trade_date="2026-11-27", side="sell", code="600353", qty=10 ** 9, price=1.0)
+            with self.assertRaises(ValueError):
+                ledger.add_operation(conn, trade_date="2026-11-27", side="buy", code="600353", qty=-1, price=1.0)
+            with self.assertRaises(ValueError):
+                ledger.add_operation(conn, trade_date="2026-11-27", side="sell", code="000001", qty=100, price=1.0)
+            ledger.add_operation(conn, trade_date="2026-11-27", side="sell", code="000001", qty=100, price=1.0,
+                                 check_available=False)                             # 补录真实成交
+            rid = ledger.add_operation(conn, trade_date="2026-11-27", trade_time="10:05", side="buy", code="600353",
+                                       qty=500, price=19.0, note="test")
+            self.assertTrue(rid)
+            self.assertEqual(len(ledger.operations_rows(conn, "2026-11-27")), 2)
+            self.assertEqual(ledger.operations_rows(conn, "2026-11-26"), [])
+            self.assertEqual(ledger.holdings_rows(conn, today=dt.date(2026, 11, 27))[0]["locked_today"], 500)
+
+            self.assertEqual(ledger.account_row(conn), {})
+            ledger.add_account_snapshot(conn, as_of_date="2026-11-26", total_assets=100000, cash=1000)
+            ledger.add_account_snapshot(conn, as_of_date="2026-11-27", total_assets=120000, cash=2000)
+            self.assertEqual((ledger.account_row(conn)["total_assets"], ledger.account_row(conn)["cash_available"]), (120000, 2000))
+
+            self.assertEqual(ledger.set_stance(conn, "600353", "长线持有", by="test"), "只做T")
+            with self.assertRaises(KeyError):
+                ledger.set_stance(conn, "000002", "x")
+            self.assertTrue(ledger.remove_holding(conn, "0100.HK"))
+            self.assertFalse(ledger.remove_holding(conn, "0100.HK"))
+            reasons = [r["reason"] for r in db.rows(conn, "SELECT reason FROM holdings_history WHERE code='600353' ORDER BY id")]
+            self.assertEqual(reasons, ["create", "update", "stance"])
+            self.assertTrue(ledger.reconcile(conn)["checked"] == 1)
+
+            out = ledger.export_csv(os.path.join(self.tmp, "exp"), conn)
+        self.assertEqual(sorted(os.path.basename(p) for p in out), ["account.csv", "holdings.csv", "operations.csv", "watchlist.csv"])
+        with open(os.path.join(self.tmp, "exp", "holdings.csv"), encoding="utf-8-sig") as f:
+            self.assertEqual(f.read().splitlines()[1], "旭光电子,sh600353,A股,3000,1500,19.5,CNY,长线持有,2026-11-26")
         with db.session() as conn:
             n_files = len([f for f in os.listdir(db.MIGRATIONS_DIR) if f.endswith(".sql")])
             self.assertEqual(conn.execute("select count(*) from schema_migrations").fetchone()[0], n_files)
 
-    def test_sqlite_mode_reads_same_as_csv_and_add_operation(self):
-        from fw.sources.holdings import holdings
+    def test_replace_watchlist_keeps_removed_inactive(self):
+        from fw.sources import watchlist as wl
         from fw.store import db, ledger
-        ledger.import_all(by="test")
-        csv_rows = holdings(derive=False)
-        self.set_cfg(ledger_source="sqlite")
-        db_rows = ledger.holdings_rows(derive=False)
-        keys = ("code", "shares", "available", "cost", "stance", "base_date")
-        self.assertEqual([tuple(h[k] for k in keys) for h in db_rows], [tuple(h[k] for k in keys) for h in csv_rows])
-        code = db_rows[0]["code"]
         with db.session() as conn:
-            with self.assertRaises(ValueError):
-                ledger.add_operation(conn, trade_date="2026-11-27", side="sell", code=code, qty=10 ** 9, price=1.0)
-            with self.assertRaises(ValueError):
-                ledger.add_operation(conn, trade_date="2026-11-27", side="buy", code=code, qty=-1, price=1.0)
-            rid = ledger.add_operation(conn, trade_date="2026-11-27", side="buy", code=code, qty=100, price=1.0, note="test")
-            self.assertTrue(rid)
+            ledger.replace_watchlist(conn, [{"code": "600410", "name": "华胜天成", "focus": "a  b"},
+                                            {"code": "sz000001", "name": "平安银行"}])
+            ledger.replace_watchlist(conn, [{"code": "000001", "name": "平安银行", "added": "2026-11-28"}])
+            self.assertEqual(db.one(conn, "SELECT active FROM watchlist WHERE code='600410'")["active"], 0)
+        self.assertEqual([(w["code"], w["added"]) for w in wl.watchlist()], [("000001", "2026-11-28")])
+
+    def test_import_files_idempotent(self):
+        from fw.store import ledger
+        r1 = ledger.import_files(by="test")
+        r2 = ledger.import_files(by="test")
+        self.assertEqual(r2["signal_events_added"], 0)
+        self.assertEqual(r1["premises"], r2["premises"])
 
 
 class DailyTest(TempEnv):
@@ -92,6 +131,10 @@ class DailyTest(TempEnv):
 
 
 class GuardTest(TempEnv):
+    def setUp(self):
+        super().setUp()
+        self.seed_holding()   # premarket 的前置条件「台账有持仓」
+
     def guard(self, flow, sched, now, **kw):
         from fw.flows import common as G
         with mock.patch.object(G, "_scheduled_time", return_value=(sched, "rid")), \

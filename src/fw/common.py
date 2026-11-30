@@ -27,8 +27,6 @@ SYSTEM_DEFAULTS = {
     # shadow：新系统全流程运行，但业务日志写 data/shadow/、通知只记录不发送、不改旧系统任何文件
     # live：正式运行（P7 切换后）
     "mode": "shadow",
-    # 台账真源：csv（影子期，人工继续维护 CSV，fw.db 每天从 CSV 同步）| sqlite（切换后）
-    "ledger_source": "csv",
     "shadow_dir": "data/shadow",
     "daily_dir": "data/daily",
     "db_path": "data/fw.db",

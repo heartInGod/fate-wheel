@@ -2,14 +2,14 @@
 
 散落在项目根目录的数据文件按「内容性质」归档到 data/ 下的不同子目录：
 
-  data/portfolio/   账户与持仓台账（个人资产，最敏感）
-      account.csv, holdings.csv, operations.csv, thesis.json
+  data/fw.db        SQLite：持仓、账户、成交、自选股等台账（唯一真源，经 fw.store 读写，不在此登记）
+  data/portfolio/   持仓定位与前提
+      thesis.json
   data/config/      人维护的规则与策略配置
       rules_params.json, risk_policy.json, policy_signals.json, core_sleeves.json
   data/derived/     脚本自动生成的校准 / 复查产物（可再生成）
       rules_auto.json, core_auto.json
-  data/watchlist/   自选股名单
-      watchlist.csv
+  data/watchlist/history/  周度选股历史（fw.store.watchlist 写）
   data/announcements/  公告档案（脚本增量维护，gitignore）；一只一个 {代码}.md
   data/research/    研究数据：社保选股结果（优选/补充）、policy/ 政策报告与原文存档
 
@@ -31,10 +31,7 @@ from fw.common import ROOT
 
 # 文件名 -> 归档子目录（相对 ROOT）。新增数据文件时在这里登记即可。
 ARCHIVE = {
-    # 账户与持仓台账
-    "account.csv": "portfolio",
-    "holdings.csv": "portfolio",
-    "operations.csv": "portfolio",
+    # 持仓定位与前提
     "thesis.json": "portfolio",
     # 人维护的配置
     "rules_params.json": "config",
@@ -44,8 +41,6 @@ ARCHIVE = {
     # 脚本生成的产物
     "rules_auto.json": "derived",
     "core_auto.json": "derived",
-    # 自选股
-    "watchlist.csv": "watchlist",
 }
 
 
@@ -102,7 +97,7 @@ def _cmd_list():
     by = {}
     for name, sub in ARCHIVE.items():
         by.setdefault(sub, []).append(name)
-    for sub in ("portfolio", "config", "derived", "watchlist"):
+    for sub in ("portfolio", "config", "derived"):
         print(f"data/{sub}/")
         for name in sorted(by.get(sub, [])):
             print(f"    {name:<24} -> {data_path(name)}")

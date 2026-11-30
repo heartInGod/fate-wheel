@@ -309,6 +309,10 @@ class PlanTest(TempEnv):
 # ================================================================ 守卫
 
 class RuleGuardTest(TempEnv):
+    def setUp(self):
+        super().setUp()
+        self.seed_holding()   # premarket 的前置条件「台账有持仓」
+
     def guard(self, flow, sched, now, trading=True, **kw):
         from fw.flows import common as G
         with mock.patch.object(G, "_scheduled_time", return_value=(sched, "rid")), \
@@ -421,22 +425,23 @@ class SelectionTest(TempEnv):
         self.assertIn("单只上限", text)
 
     def test_write_watchlist(self):
+        from fw.store import db, ledger
         from fw.store import watchlist as SW
-        cp, hd = os.path.join(self.tmp, "wl", "watchlist.csv"), os.path.join(self.tmp, "wl", "history")
-        os.makedirs(os.path.dirname(cp))
-        with open(cp, "w", encoding="utf-8") as f:
-            f.write("代码,名称\n000001,旧\n")
+        dp, hd = os.path.join(self.tmp, "wl", "fw.db"), os.path.join(self.tmp, "wl", "history")
+        with db.session(dp) as conn:
+            ledger.replace_watchlist(conn, [{"code": "000001", "name": "旧"}])
         hist = {"select_date": "2026-11-28", "trade_date": "2026-11-27", "universe": {}, "selected": [], "verdicts": []}
         out = SW.write_watchlist([{"code": "600410", "name": "华胜天成", "industry": "IT", "added": "2026-11-28",
-                                   "source": "weekly-select-20261128", "focus": "短线仓 3个月"}], hist, cp, hd)
-        self.assertTrue(os.path.exists(cp + ".bak"))
-        with open(cp, encoding="utf-8-sig") as f:
-            self.assertEqual(f.read().splitlines(), ["代码,名称,行业,加入日期,来源,关注要点",
-                                                     "600410,华胜天成,IT,2026-11-28,weekly-select-20261128,短线仓 3个月"])
+                                   "source": "weekly-select-20261128", "focus": "短线仓 3个月"}], hist, dp, hd)
+        with db.session(dp) as conn:
+            self.assertEqual(ledger.watchlist_rows(conn), [{"code": "600410", "name": "华胜天成", "industry": "IT", "added": "2026-11-28",
+                                                            "source": "weekly-select-20261128", "focus": "短线仓 3个月"}])
+            self.assertEqual(db.one(conn, "SELECT active FROM watchlist WHERE code='000001'")["active"], 0)
         self.assertTrue(os.path.exists(os.path.join(hd, "2026-11-28.json")))
         with self.assertRaises(SC.SchemaError):
-            SW.write_watchlist([], {"select_date": "x"}, cp, hd)
+            SW.write_watchlist([], {"select_date": "x"}, dp, hd)
         self.assertEqual(out["rows"], 1)
+        self.assertEqual(SW.paths()[0], os.path.join(self.tmp, "shadow", "fw.db"))   # 影子模式不碰线上库
 
 
 if __name__ == "__main__":
