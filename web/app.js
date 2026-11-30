@@ -106,7 +106,7 @@ function md(src){
       const rows=[];while(i<L.length&&/^\s*\|/.test(L[i]))rows.push(L[i++]);
       const cells=r=>r.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim());
       const body=rows.slice(1).filter(r=>!/^\s*\|[\s:|-]+\|?\s*$/.test(r));
-      h+='<div class="tbl-wrap"><table class="md-table"><thead><tr>'+cells(rows[0]).map(c=>`<th>${inline(c)}</th>`).join('')+'</tr></thead><tbody>'+
+      h+='<div class="tbl-wrap"><table class="md-table sortable-tbl"><thead><tr>'+cells(rows[0]).map(c=>`<th>${inline(c)}</th>`).join('')+'</tr></thead><tbody>'+
         body.map(r=>'<tr>'+cells(r).map(c=>`<td>${inline(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table></div>';continue}
     if(/^>\s?/.test(l)){const b=[];while(i<L.length&&/^>\s?/.test(L[i]))b.push(L[i++].replace(/^>\s?/,''));h+=`<blockquote>${inline(b.join(' '))}</blockquote>`;continue}
     if(isList(l)){const b=[];while(i<L.length&&(isList(L[i])||(/^\s{2,}\S/.test(L[i])&&!/^\s*```/.test(L[i]))))b.push(L[i++]);h+=mdList(b);continue}
@@ -116,6 +116,50 @@ function md(src){
   }
   return h;
 }
+
+/* ---------------- 通用表头排序 ----------------
+   <table class="sortable-tbl" data-sid="稳定的表名">（Markdown 表按表头文字自动取名）。点表头：降序 → 升序 → 原顺序；
+   单元格取 data-v，没有就取文字；以数字开头（+12.3% / 3 ↑2 / -0.5）按数字比，否则按中文文字比；空值与「-」始终排最后。
+   排序状态按表名记在 TSORT 里：数据刷新、页面重画后自动恢复。 */
+const TSORT={};
+function tsVal(td){
+  if(!td)return null;
+  const raw=td.dataset.v!==undefined?td.dataset.v:td.textContent.trim();
+  if(raw===''||raw==='-'||raw==='—')return null;
+  const m=/^[+\-−]?\d/.test(raw)&&raw.replace(/[,，\s]/g,'').replace('−','-').match(/^[+-]?\d+(\.\d+)?/);
+  return m?parseFloat(m[0]):raw}
+function tsSid(tbl){
+  if(!tbl.dataset.sid)tbl.dataset.sid='md:'+[...tbl.tHead.rows[0].cells].map(c=>c.textContent.trim()).join('|');
+  return tbl.dataset.sid}
+function tsApply(tbl){
+  const st=TSORT[tsSid(tbl)],ths=[...tbl.tHead.rows[0].cells],tb=tbl.tBodies[0];
+  ths.forEach((th,i)=>{th.classList.add('sortable');th.classList.toggle('sorted',!!st&&st.c===i);th.classList.toggle('asc',!!st&&st.c===i&&st.asc)});
+  if(!tb)return;
+  const rows=[...tb.rows];
+  if(rows.length<2||rows.some(r=>r.cells.length!==ths.length))return;   // 「没有数据」之类的整行合并单元格不排
+  rows.forEach((r,i)=>{if(r.dataset.i===undefined)r.dataset.i=i});
+  const key=st?r=>tsVal(r.cells[st.c]):null;
+  rows.sort((a,b)=>{
+    if(!st)return a.dataset.i-b.dataset.i;
+    const x=key(a),y=key(b);
+    if(x===null||y===null)return x===y?a.dataset.i-b.dataset.i:x===null?1:-1;
+    const nx=typeof x==='number',ny=typeof y==='number';
+    const c=nx&&ny?x-y:nx!==ny?(nx?-1:1):String(x).localeCompare(String(y),'zh');
+    return (st.asc?c:-c)||a.dataset.i-b.dataset.i});
+  rows.forEach(r=>tb.appendChild(r))}
+function bindSortTables(root){
+  (root||document).querySelectorAll('table.sortable-tbl').forEach(tbl=>{
+    if(tbl.dataset.sbound||!tbl.tHead||!tbl.tHead.rows.length)return;
+    tbl.dataset.sbound='1';
+    tsApply(tbl);
+    [...tbl.tHead.rows[0].cells].forEach((th,i)=>th.addEventListener('click',()=>{
+      const sid=tsSid(tbl),s=TSORT[sid];
+      if(!s||s.c!==i){const v=[...tbl.tBodies[0].rows].map(r=>tsVal(r.cells[i])).find(x=>x!==null);
+        const first=typeof v!=='number';                     // 数字列先降序，文字列先升序
+        TSORT[sid]={c:i,asc:first,first}}
+      else if(s.asc===s.first)s.asc=!s.asc;                   // 第二次点：反向
+      else delete TSORT[sid];                                 // 第三次点：恢复原顺序
+      tsApply(tbl)}))})}
 
 /* ---------------- state ---------------- */
 const S={live:{},liveIdx:{},rate:D.hkd_cny||0.85,liveAt:null,liveOk:false,auto:true,timer:null,sort:{k:'mv',asc:false},klines:{},hf:'all',sf:'all'};
@@ -577,12 +621,12 @@ function policyHtml(){
     <div class="m"><span>权重 <b class="num">${fx(e.w,2)}</b></span><div class="bar" style="width:120px"><i style="width:${Math.round((e.w||0)*100)}%"></i></div>
     <span>减半 ${esc(e.half_at||'-')}</span><span>失效 ${esc(e.expire||'-')}</span>${e.local?`<span class="code">${esc(e.local)}</span>`:''}</div></div>`).join('')||'<div class="empty">当前没有有效政策事件（已全部衰减失效或未录入）</div>';
   const stk=Object.entries(P.stocks||{}).filter(([,v])=>v.pts).map(([c,v])=>`<li><span class="d">${esc(c)}</span><span>个股政策分 <b class="${cls(v.pts)}">${sign(v.pts)}${fx(v.pts,1)}</b>：${esc(v.why||'')}</span></li>`).join('');
-  const ind=`<div class="tbl-wrap"><table><thead><tr><th class="l">行业</th><th>基础分</th><th>政策分</th><th>最终分</th><th class="l">档位</th><th class="l">依据</th></tr></thead><tbody>`+
+  const ind=`<div class="tbl-wrap"><table class="sortable-tbl" data-sid="industry-heat"><thead><tr><th class="l">行业</th><th>基础分</th><th>政策分</th><th>最终分</th><th class="l">档位</th><th class="l">依据</th></tr></thead><tbody>`+
     (P.industries||[]).map(x=>{const ch=(TIER_R[x.tier]??1)!==(TIER_R[x.tier_base]??1);
-      return `<tr><td class="l"><b>${esc(x.name)}</b>${x.rank?`<span class="code">第 ${esc(x.rank)}/${esc(x.of)}</span>`:''}</td><td class="num">${fx(x.score_base,1)}</td>
-      <td><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end"><span class="num small ${cls(x.policy_pts)}">${x.policy_pts?sign(x.policy_pts)+fx(x.policy_pts,1):'0'}</span>${pbar(x.policy_pts,maxp)}</div></td>
+      return `<tr><td class="l" data-v="${esc(x.name)}"><b>${esc(x.name)}</b>${x.rank?`<span class="code">第 ${esc(x.rank)}/${esc(x.of)}</span>`:''}</td><td class="num">${fx(x.score_base,1)}</td>
+      <td data-v="${isNum(x.policy_pts)?x.policy_pts:0}"><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end"><span class="num small ${cls(x.policy_pts)}">${x.policy_pts?sign(x.policy_pts)+fx(x.policy_pts,1):'0'}</span>${pbar(x.policy_pts,maxp)}</div></td>
       <td class="num"><b>${fx(x.score,1)}</b></td>
-      <td class="l small">${ch?`${esc(TIER[x.tier_base])} → <b>${esc(TIER[x.tier])}</b><span class="tag ${TIER_R[x.tier]>TIER_R[x.tier_base]?'new':'ok'}">政策调档</span>`:esc(TIER[x.tier]||'-')}</td>
+      <td class="l small" data-v="${TIER_R[x.tier]??''}">${ch?`${esc(TIER[x.tier_base])} → <b>${esc(TIER[x.tier])}</b><span class="tag ${TIER_R[x.tier]>TIER_R[x.tier_base]?'new':'ok'}">政策调档</span>`:esc(TIER[x.tier]||'-')}</td>
       <td class="l"><div class="stance" style="max-width:300px" title="${esc(x.why||x.policy_brief||'')}">${esc(x.why||'持仓行业，无政策分')}</div></td></tr>`}).join('')+'</tbody></table></div>';
   h+=`<div class="grid two section"><div class="card"><h3>行业景气 = 基础分 + 政策分 <span class="hint">${esc(C.industry_span||'')} · 政策分 ±${maxp} 封顶 · 进高景气仍需净利增长</span></h3><div style="max-height:620px;overflow:auto">${ind}</div>
       ${stk?`<ul class="list" style="margin-top:8px">${stk}</ul>`:''}</div>
@@ -633,24 +677,24 @@ function trackView(code){
     bindDetail(it.s)}
 }
 
-/* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
+/* ---------- 行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow）；两张表都可点表头排序 ---------- */
 const SF_STATE_CLS={'加速流入':'up','持续流入':'up','由出转入':'up','由入转出':'down','持续流出':'down','加速流出':'down'};
 function sectorFlowCard(){
   const F=D.sector_flows;if(!F||!(F.industries||[]).length)return '';
   const yi=v=>isNum(v)?`<span class="${cls(v)}">${sign(v)}${v.toFixed(1)}</span>`:'-';
   const st=s=>`<span class="tag ${SF_STATE_CLS[s]==='up'?'new':SF_STATE_CLS[s]==='down'?'ok':''}">${esc(s)}</span>`;
   const streak=n=>n?`<span class="${n>0?'up':'down'}">${n>0?'入':'出'} ${Math.abs(n)} 日</span>`:'-';
-  const row=(x,extra)=>`<tr><td class="l">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td>${streak(x.streak)}</td>`;
+  const row=(x,extra)=>`<tr><td class="l" data-v="${esc(x.name)}">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td${isNum(x.streak)&&x.streak?` data-v="${x.streak}"`:''}>${streak(x.streak)}</td>`;
   const head=(first,more)=>`<thead><tr><th class="l">${first}</th><th>今日</th><th>近 5 日</th><th>前 5 日</th><th class="l">状态</th><th>近 20 日</th><th>连续</th>${more||''}</tr></thead>`;
   const groups=(F.groups||[]).map(g=>row(g,`<div class="small muted">${esc((g.members||[]).join(' + '))}</div>`)+'</tr>').join('');
   const inds=F.industries.map(x=>{const ch=isNum(x.rank5_week_ago)?x.rank5_week_ago-x.rank5:null;
     return row(x)+`<td>${x.rank5}${ch?` <span class="small ${ch>0?'up':'down'}">${ch>0?'↑':'↓'}${Math.abs(ch)}</span>`:''}</td></tr>`}).join('');
   const turn=(F.turning||[]);
-  return `<div class="card section"><h3>分行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日</span></h3>
+  return `<div class="card section"><h3>行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日 · 点表头排序</span></h3>
     ${turn.length?`<div class="small" style="margin:4px 0 8px">资金转向：${turn.map(esc).join('、')}</div>`:''}
-    <div class="tbl-wrap"><table>${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
-    <details class="fold"><summary>全部 ${F.industries.length} 个行业（按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
-      <div class="tbl-wrap"><table>${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
+    <div class="tbl-wrap"><table class="sortable-tbl" data-sid="sf-groups">${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
+    <details class="fold"><summary>全部 ${F.industries.length} 个行业（默认按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
+      <div class="tbl-wrap"><table class="sortable-tbl" data-sid="sf-industries">${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
     ${(F.errors||[]).length?`<div class="small muted">数据缺口：${F.errors.map(esc).join('；')}</div>`:''}</div>`;
 }
 
@@ -705,6 +749,10 @@ setInterval(()=>{if(!document.hidden)syncData()},60000);
 
 $('#btnRefresh').onclick=()=>{refreshLive();syncData()};
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
+// 任何页签（含异步渲染的日志 / 报告）里新出现的可排序表格自动绑定；已绑定的表不重复处理，排序本身的 DOM 移动不会再触发
+let tsPending=false;
+new MutationObserver(()=>{if(tsPending)return;tsPending=true;requestAnimationFrame(()=>{tsPending=false;bindSortTables($('#view'))})})
+  .observe($('#view'),{childList:true,subtree:true});
 renderFoot();
 setStatus('snap');render(false);setAuto(true);refreshLive();
 })();

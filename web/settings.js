@@ -4,7 +4,8 @@
    写操作带请求头 X-FW-Console: 1（服务端据此拒绝其他网站发起的请求）。 */
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-  const st = {list: null, cur: null, doc: null, orig: '', status: null, msg: '', poll: null, seq: 0};
+  const st = {list: null, cur: null, doc: null, orig: '', status: null, msg: '', poll: null, seq: 0,
+    mode: 'json', base: null, origCanon: '', jsonText: '', modePref: {}};
 
   async function api(method, path, body) {
     const r = await fetch(path, {method, headers: {'Content-Type': 'application/json', 'X-FW-Console': '1'},
@@ -36,7 +37,7 @@
     stock_selection: '周度选股', maintenance: '维护'};
   const RUN_CN = {completed: '完成', failed: '失败', running: '运行中', skipped: '跳过', crashed: '中断'};
   const RUN_TAG = {completed: 'ok', failed: 'new', running: 'warn', crashed: 'new'};
-  const TRIG_CN = {cron: '定时', catchup: '补偿', watchdog: '兜底', manual: '命令行', console: '控制台'};
+  const TRIG_CN = {cron: '定时', catchup: '补偿', watchdog: '兜底', manual: '命令行', console: '控制台', signal: '盯盘信号'};
 
   function statusHtml(s) {
     const d = s.daemon || {};
@@ -169,14 +170,17 @@
 
   function editorHtml() {
     if (!st.doc) return `<div class="card"><div class="empty">${esc(st.msg || '在左侧选择一份配置')}</div></div>`;
-    const d = st.doc;
+    const d = st.doc, form = st.mode === 'form';
     return `<div class="card">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">${esc(d.title)}</h3><span class="small muted">${esc(d.path)}</span>
-        <span id="dirty" class="tag warn" style="display:none">未保存</span></div>
+        <span id="dirty" class="tag warn" style="display:none">未保存</span><span style="flex:1"></span>
+        <span class="seg"><button class="btn ${form ? 'on' : ''}" data-mode="form" ${st.base ? '' : 'disabled title="文件不是合法 JSON，只能用 JSON 模式修"'}>表格</button><button class="btn ${form ? '' : 'on'}" data-mode="json">JSON</button></span></div>
       ${d.note ? `<div class="small muted" style="margin:6px 0">${esc(d.note)}</div>` : ''}
-      <textarea class="cfg-text" id="cfgText" spellcheck="false">${esc(d.text)}</textarea>
+      ${form ? `<div class="cf-box" id="cfgForm">${window.FW_CFGFORM.render(st.base)}</div>
+        <div class="small muted" style="margin-top:6px">表格只改已有字段的值；空白的「—」格是该条目原本没有的字段，留空就不写入。加 / 删条目、改字段名请切到 JSON。</div>`
+        : `<textarea class="cfg-text" id="cfgText" spellcheck="false">${esc(st.jsonText)}</textarea>`}
       <div class="cfg-form" style="margin-top:10px">
-        <button class="btn" id="btnFmt">格式化 / 检查 JSON</button>
+        ${form ? '' : '<button class="btn" id="btnFmt">格式化 / 检查 JSON</button>'}
         <button class="btn" id="btnReload">放弃修改</button>
         <button class="btn on" id="btnSave">保存</button>
         <span class="small muted">保存前服务端会逐项校验，旧版本备份到 ~/.fate-wheel/backup/config/；改动下次运行生效</span>
@@ -188,24 +192,61 @@
     document.querySelectorAll('#cfgNav a').forEach(a => a.classList.toggle('on', a.dataset.cfg === st.cur));
   }
 
+  /* 当前编辑内容 → 对象（表格模式从输入框收集；JSON 模式解析文本）。有错误时抛出，消息逐项列出 */
+  function currentDoc() {
+    if (st.mode === 'form') {
+      const r = window.FW_CFGFORM.collect(document.getElementById('cfgForm'), st.base);
+      if (r.errors.length) throw new Error('这些格子填得不对：\n' + r.errors.join('\n'));
+      return r.doc;
+    }
+    try { return JSON.parse(document.getElementById('cfgText').value); }
+    catch (e) { throw new Error('JSON 格式错误：' + e.message); }
+  }
+
+  function dirty() {
+    if (!st.doc || !document.getElementById(st.mode === 'form' ? 'cfgForm' : 'cfgText')) return false;
+    try { return JSON.stringify(currentDoc()) !== st.origCanon; } catch (e) { return true; }
+  }
+
+  function renderEditor() {
+    const box = document.getElementById('cfgEditor');
+    if (!box) return;
+    box.innerHTML = editorHtml();
+    bindEditor();
+  }
+
   function bindEditor() {
-    const ta = document.getElementById('cfgText');
-    if (!ta) return;
-    const markDirty = () => { document.getElementById('dirty').style.display = ta.value !== st.orig ? '' : 'none'; };
-    ta.oninput = markDirty;
-    ta.onkeydown = e => { if (e.key === 'Tab') { e.preventDefault(); const p = ta.selectionStart; ta.setRangeText('  ', p, ta.selectionEnd, 'end'); markDirty(); } };
-    document.getElementById('btnFmt').onclick = () => {
-      try { ta.value = JSON.stringify(JSON.parse(ta.value), null, 2); markDirty(); out('cfgOut', 'JSON 格式正确（保存时服务端还会做业务校验）'); }
-      catch (e) { out('cfgOut', 'JSON 格式错误：' + e.message, true); }
-    };
-    document.getElementById('btnReload').onclick = () => { if (ta.value === st.orig || confirm('放弃未保存的修改？')) loadDoc(st.cur); };
+    const markDirty = () => { const el = document.getElementById('dirty'); if (el) el.style.display = dirty() ? '' : 'none'; };
+    const ta = document.getElementById('cfgText'), fm = document.getElementById('cfgForm');
+    if (!ta && !fm) return;
+    if (fm) { fm.addEventListener('input', markDirty); fm.addEventListener('change', markDirty); }
+    if (ta) {
+      ta.oninput = markDirty;
+      ta.onkeydown = e => { if (e.key === 'Tab') { e.preventDefault(); const p = ta.selectionStart; ta.setRangeText('  ', p, ta.selectionEnd, 'end'); markDirty(); } };
+      document.getElementById('btnFmt').onclick = () => {
+        try { ta.value = JSON.stringify(JSON.parse(ta.value), null, 2); markDirty(); out('cfgOut', 'JSON 格式正确（保存时服务端还会做业务校验）'); }
+        catch (e) { out('cfgOut', 'JSON 格式错误：' + e.message, true); }
+      };
+    }
+    markDirty();
+    document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+      const to = b.dataset.mode;
+      if (to === st.mode) return;
+      let doc;
+      try { doc = currentDoc(); } catch (e) { out('cfgOut', '切换前请先改正：' + e.message, true); return; }
+      if (to === 'form') st.base = doc; else st.jsonText = JSON.stringify(doc, null, 2);
+      st.mode = st.modePref[st.cur] = to;
+      renderEditor();
+    });
+    document.getElementById('btnReload').onclick = () => { if (!dirty() || confirm('放弃未保存的修改？')) loadDoc(st.cur); };
     document.getElementById('btnSave').onclick = async () => {
-      if (ta.value === st.orig) { out('cfgOut', '内容没有变化'); return; }
-      try { JSON.parse(ta.value); } catch (e) { out('cfgOut', 'JSON 格式错误：' + e.message, true); return; }
+      let doc;
+      try { doc = currentDoc(); } catch (e) { out('cfgOut', e.message, true); return; }
+      if (JSON.stringify(doc) === st.origCanon) { out('cfgOut', '内容没有变化'); return; }
       if (!confirm(`保存 ${st.doc.path}？\n旧版本会备份，改动在下次运行时生效。`)) return;
       out('cfgOut', '保存中…');
       try {
-        const r = await api('PUT', `/api/config?name=${encodeURIComponent(st.cur)}`, {text: ta.value, mtime: st.doc.mtime});
+        const r = await api('PUT', `/api/config?name=${encodeURIComponent(st.cur)}`, {text: JSON.stringify(doc, null, 2), mtime: st.doc.mtime});
         if (!r.saved) { out('cfgOut', r.message); return; }
         await loadDoc(st.cur);
         out('cfgOut', `已保存。改动的顶层项：${(r.changed || []).join('、')}\n旧版本：${r.backup}${r.hint ? '\n⚠ ' + r.hint : ''}`);
@@ -213,22 +254,21 @@
     };
   }
 
-  /* 只替换右侧编辑器；导航和页面其余部分不重画 */
+  /* 只替换右侧编辑器；导航和页面其余部分不重画。「运行配置」组默认用表格，其他组默认 JSON；切换过的按本次会话记住 */
   async function loadDoc(name) {
     const seq = ++st.seq;
     st.cur = name;
     markNav();
-    try { const d = await api('GET', `/api/config?name=${encodeURIComponent(name)}`); if (seq !== st.seq) return; st.doc = d; st.orig = d.text; st.msg = ''; }
+    try {
+      const d = await api('GET', `/api/config?name=${encodeURIComponent(name)}`);
+      if (seq !== st.seq) return;
+      st.doc = d; st.orig = d.text; st.jsonText = d.text; st.msg = '';
+      try { st.base = JSON.parse(d.text); st.origCanon = JSON.stringify(st.base); } catch (e) { st.base = null; st.origCanon = d.text; }
+      const pref = st.modePref[name] || ((d.group || (st.list.find(c => c.name === name) || {}).group) === '运行配置' ? 'form' : 'json');
+      st.mode = st.base ? pref : 'json';
+    }
     catch (e) { if (seq !== st.seq) return; st.doc = null; st.msg = '读取配置失败：' + e.message; }
-    const box = document.getElementById('cfgEditor');
-    if (!box) return;
-    box.innerHTML = editorHtml();
-    bindEditor();
-  }
-
-  function dirty() {
-    const ta = document.getElementById('cfgText');
-    return ta && st.doc && ta.value !== st.orig;
+    renderEditor();
   }
 
   window.FW_SETTINGS = async function (view, name) {
