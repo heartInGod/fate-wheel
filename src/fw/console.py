@@ -125,7 +125,7 @@ def load_logs():
             if signals:
                 alerts.append({"date": date, "time": s["time"], "title": s["title"], "kind": kind,
                                "signals": signals, "notify": notify})
-        out_secs.sort(key=lambda x: x["time"])   # 补跑的段落追加在文件末尾，展示时按时点排序（sort 稳定，同时点保持写入顺序）
+        out_secs.sort(key=lambda x: x["time"].zfill(5), reverse=True)   # 最新时点在最上面（补跑的段落追加在文件末尾，这里按时点重排；同时点保持写入顺序）
         days.append({"date": date, "markdown": text, "sections": out_secs})
     alerts.sort(key=lambda a: (a["date"], a["time"]), reverse=True)   # 操作建议：最新的在最上面
     return days, alerts
