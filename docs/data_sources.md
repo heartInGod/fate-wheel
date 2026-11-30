@@ -100,7 +100,7 @@
 ## 控制台（web/console.html，接口见 web/README.md）
 
 - 数据：经网页服务 fw-web（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/portfolio/`、`cache/snapshot_latest.json`（盘前 / 盘中 flow 写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
-- 页面：持仓总览 / 股市追踪（子页签：个股详情——日K、技术位、资金流、公告、资料；自选股；长线 & 政策）/ 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
+- 页面：持仓总览 / 股市追踪（持仓 + 自选总表，右侧抽屉看个股日K、技术位、资金流、公告、资料；近期动态；行业景气与政策）/ 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
 
 ## 可用数量（T+1 自动推导）

@@ -135,13 +135,13 @@ applyPortfolio();
 const findS=code=>byCode[code]||allS.find(s=>String(s.code).replace(/\D/g,'')===String(code||'').replace(/\D/g,''));
 
 function quoteOf(s){
-  const L=S.live[s.code]||(s.cand?S.live['w:'+s.code]:null),sn=s.snap||{};
+  const L=S.live[s.code]||(s.cand||s.watch?S.live['w:'+s.code]:null),sn=s.snap||{};
   const q=Object.assign({},{price:sn.price,prev:sn.prev_close,open:sn.open,high:sn.high,low:sn.low,chg:sn.change,pct:sn.pct,
     amount:sn.amount_wan,turnover:sn.turnover_rate,pe:sn.pe_ttm,amp:sn.amplitude,time:sn.quote_time,premium:sn.premium_pct,iopv:sn.iopv,
     limitUp:sn.limit_up,limitDown:sn.limit_down,volRatio:sn.volume_ratio,mv:sn.total_mv_yi},L||{});
   const rate=s.currency==='HKD'?S.rate:1;
   q.rate=rate;
-  if(s.cand&&L&&isNum(q.price)&&isNum(q.prev))q.chg=q.price-q.prev;
+  if((s.cand||s.watch)&&L&&isNum(q.price)&&isNum(q.prev))q.chg=q.price-q.prev;
   if(/^\d{14}$/.test(q.time||''))q.time=q.time.replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3 $4:$5:$6');
   if(isNum(q.price)&&s.shares){
     q.mvCny=s.shares*q.price*rate;
@@ -317,7 +317,7 @@ function overview(){
   $('#view').innerHTML=h;
   document.querySelectorAll('th[data-sort]').forEach(el=>el.onclick=()=>{const k=el.dataset.sort;S.sort=S.sort.k===k?{k,asc:!S.sort.asc}:{k,asc:k==='name'};render(true)});
   document.querySelectorAll('[data-hf]').forEach(el=>el.onclick=e=>{e.stopPropagation();S.hf=el.dataset.hf;render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
+  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/'+el.dataset.code});
 }
 
 /* ---------- K line chart ---------- */
@@ -363,11 +363,9 @@ function bindKline(s){
   svg.addEventListener('mouseleave',()=>{$('#kcross').style.display='none'});
 }
 
-function stockView(code){
-  const s=findS(code)||allS[0];if(!s){$('#view').innerHTML='<div class="empty">无持仓</div>';return}
+/* 抽屉里的个股详情：持仓 / 候选 / 自选通用（s 为持仓或候选对象，自选未入候选的由 trackItems 现拼；w 为自选名单条目） */
+function detailHtml(s,w){
   const q=quoteOf(s),d=priceDigits(s),t=(s.snap&&s.snap.tech)||{},ff=s.snap&&s.snap.fund_flow_today;
-  const plist=S.sf==='all'?allS:allS.filter(x=>grpOf(x)===S.sf);
-  const picker=grpBar(S.sf,'sf')+(plist.length?'':`<div class="small muted" style="padding:8px">没有「${GL[S.sf]}」标的</div>`)+plist.map(x=>{const xq=quoteOf(x),g=grpOf(x);return `<a href="#track/stock/${x.code}" class="${x.code===s.code?'on':''}"><span>${esc(x.name)}</span>${S.sf==='all'?grpTag(g,'g'):''}<span class="num small ${cls(xq.pct)}">${pct(xq.pct)}</span></a>`}).join('');
   const sg=grpOf(s),dt=detailOf(s.code);
   const clsCard=dt?(()=>{const ck=(dt.checks||[]).map(c=>`<tr><td>${esc(c.k)}</td><td class="r">${esc(c.v??'-')}</td><td class="r ${c.ok===true?'y':c.ok===false?'x':'q'}">${c.ok===true?'✓':c.ok===false?'✗':'?'}</td></tr>`).join('');
     const nPass=(dt.checks||[]).filter(c=>c.ok===true).length,nAll=(dt.checks||[]).length;
@@ -379,10 +377,10 @@ function stockView(code){
       <div class="grid two" style="margin-top:12px;align-items:start"><div>${nAll?`<div class="small muted" style="margin-bottom:4px">${sg==='trade'?'为什么没进长线 · ':''}长线准入条件 · 通过 ${nPass}/${nAll}${dt.screen_ok?' <span class="tag ok">全部满足</span>':''}</div><table class="chk"><tbody>${ck}</tbody></table>`:`<div class="small muted">为什么没进长线：${esc(dt.why||'不适用长线准入条件')}（港股 / 非个股固定归交易仓）</div>`}</div>
       <div><div class="stats" style="grid-template-columns:repeat(2,1fr)">${kv('估值分区',esc(ZN[dt.zone]||dt.zone||'-'))}${kv('目标价',isNum(dt.target)?fx(dt.target,d):'-')}${kv('距目标空间',isNum(dt.upside_pct)?`<span class="${cls(dt.upside_pct)}">${pct(dt.upside_pct,1)}</span>`:'-')}${kv('系统动作',esc(dt.action||'无'))}</div>
       ${dt.buy_block?`<div class="small" style="margin-top:8px"><b>买入限制：</b>${esc(dt.buy_block)}</div>`:''}${dt.sell_block?`<div class="small" style="margin-top:8px"><b>卖出限制：</b>${esc(dt.sell_block)}</div>`:''}</div></div></div>`})()
-    :`<div class="card"><h3>分类与归属</h3><div class="empty">core_auto.json 里没有这只标的的复查结果，运行 fw core review 后重新生成控制台。</div></div>`;
+    :`<div class="card"><h3>分类与归属</h3><div class="empty">${s.watch?'自选股，本次长线复查没有列入候选（不在买入区、没有政策分），没有准入明细。':'core_auto.json 里没有这只标的的复查结果，运行 fw core review 后刷新。'}</div></div>`;
   const st=(l,v,c='')=>`<div class="stat"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
   const ccy=s.currency==='HKD'?' HKD':'';
-  const stats=(s.cand?[
+  const stats=(s.cand||s.watch?[
     st('来源',esc(s.source||'-')),st('加入日期',esc(s.added||'-')),st('总市值',isNum(q.mv)?fx(q.mv,0)+' 亿':'-'),
     st('目标价',dt&&isNum(dt.target)?fx(dt.target,d):'-'),st('距目标空间',dt&&isNum(dt.upside_pct)&&isNum(q.price)?pct((dt.target/q.price-1)*100,1):'-',dt&&isNum(dt.target)&&isNum(q.price)?cls(dt.target/q.price-1):''),
   ]:[
@@ -404,26 +402,26 @@ function stockView(code){
     ${a.category&&a.category!=='-'?`<span class="tag">${esc(a.category.length>18?a.category.slice(0,18)+'…':a.category)}</span>`:''}${(a.seen||'').slice(0,10)===today&&(a.date||'').slice(0,10)>=today?'<span class="tag new">今日</span>':''}</span><span class="small muted">${esc(a.source)}</span></li>`).join('')}</ul>`:'<div class="empty">近 90 天没有公告</div>';
   const related=[];D.logs.forEach(day=>day.sections.forEach(sec=>{if(sec.body.includes(s.name)||sec.body.includes(s.key)){
     const lines=sec.body.split('\n').filter(l=>l.includes(s.name)||l.includes(s.key)).slice(0,3);related.push({date:day.date,sec,lines})}}));
-  const relHtml=related.length?related.slice(0,12).map(r=>`<div class="tl ${nstat(r.sec).startsWith('已发送')?'sent':''}"><div class="h">${r.date} ${r.sec.time} · ${esc(r.sec.title)}</div><div class="md">${md(r.lines.join('\n'))}</div></div>`).join(''):'<div class="empty">分析日志里还没有提到这只标的</div>';
-  $('#view').innerHTML=`<div class="stock-layout"><nav class="card picker">${picker}</nav><div class="grid" style="align-content:start">
+  const wsig=((w&&w.signals)||[]).map(x=>`<div class="tl ${x.sent?'sent':''}"><div class="h">${esc(x.date.slice(4,6)+'-'+x.date.slice(6))} ${esc(x.time||'')} · ${esc(x.label)} ${decTag(x)}</div><div class="sig">${esc(x.price)}${x.zone?` 区间 ${esc(x.zone.join('~'))}`:''}${x.qty?` · ${esc(x.qty)} 股`:''} — ${esc(x.reason||'')}${x.note?`<div class="small muted">判断：${esc(x.note)}</div>`:''}</div></div>`).join('');
+  const relHtml=wsig+(related.length?related.slice(0,12).map(r=>`<div class="tl ${nstat(r.sec).startsWith('已发送')?'sent':''}"><div class="h">${r.date} ${r.sec.time} · ${esc(r.sec.title)}</div><div class="md">${md(r.lines.join('\n'))}</div></div>`).join(''):(wsig?'':'<div class="empty">分析日志里还没有提到这只标的</div>'));
+  return `<div class="grid" style="align-content:start">
     <div class="card"><div class="sh"><div><div class="t">${esc(s.name)} <span class="muted small num">${esc(s.key)}</span>${s.currency==='HKD'?'<span class="tag hk">港股</span>':''}${s.snap&&s.snap.is_etf?'<span class="tag etf">ETF</span>':''}${grpTag(sg)}</div>
       <div class="small muted">${esc(s.type||'')} · 行情时间 ${esc(q.time||'')}</div></div>
       <div class="p num ${cls(q.pct)}">${fx(q.price,d)}</div><div class="num ${cls(q.pct)}" style="font-size:16px">${sign(q.chg)}${fx(q.chg,d)}　${pct(q.pct)}</div></div>
-      <div class="stance-box"><b>${s.cand?'关注要点':'当前定位'}：</b>${thTags(s.thesis)}${esc(s.stance||'-')}${s.cand?'':thBox(s.thesis,s.code)}${s.cand?'':cmBox(s.commodity)}</div>
+      <div class="stance-box"><b>${s.cand||s.watch?'关注要点':'当前定位'}：</b>${thTags(s.thesis)}${esc(s.stance||'-')}${s.cand||s.watch?'':thBox(s.thesis,s.code)}${s.cand||s.watch?'':cmBox(s.commodity)}</div>
       <div class="stats">${stats}</div></div>
     ${clsCard}
-    <div class="card"><h3>日 K 线 <span class="hint" id="klStatus"></span></h3>${klineSvg(s)}</div>
+    <div class="card" id="kcard"><h3>日 K 线 <span class="hint" id="klStatus"></span></h3>${klineSvg(s)}</div>
     <div class="grid two"><div class="card"><h3>技术位</h3>${tech}</div><div class="card"><h3>当日资金流</h3>${flow}</div></div>
     <div class="grid two"><div class="card"><h3>公告 <span class="hint">近 90 天 · ${anns.length} 条</span></h3><div style="max-height:460px;overflow:auto">${annHtml}</div></div>
-      <div class="card"><h3>日志提及 <span class="hint">分析日志中与本标的相关的记录</span></h3><div class="timeline" style="max-height:460px;overflow:auto">${relHtml}</div></div></div>
+      <div class="card"><h3>信号与日志提及 <span class="hint">自选信号 + 分析日志中提到本标的的记录</span></h3><div class="timeline" style="max-height:460px;overflow:auto">${relHtml}</div></div></div>
     <div class="card"><h3>公司 / 基金资料 <span class="hint">profiles/${esc(s.key)}.md</span></h3>${s.profile_md?`<div class="md">${md(s.profile_md.replace(/^#[^\n]*\n/,''))}</div>`:'<div class="empty">暂无资料档案</div>'}</div>
-  </div></div>`;
+</div>`;
+}
+function bindDetail(s){
   bindKline(s);
-  document.querySelectorAll('[data-sf]').forEach(el=>el.onclick=e=>{e.preventDefault();e.stopPropagation();S.sf=el.dataset.sf;
-    const l=S.sf==='all'?allS:allS.filter(x=>grpOf(x)===S.sf);
-    if(l.length&&!l.includes(s)){location.hash='#track/stock/'+l[0].code}else render(true)});
   if(!S.klines['_fresh_'+s.code]&&S.liveOk!==false){S.klines['_fresh_'+s.code]=true;
-    refreshKline(s).then(ok=>{if(ok&&currentRoute().code===s.code&&currentRoute().sub==='stock'){const box=$('#ksvg').closest('.card');box.innerHTML=`<h3>日 K 线 <span class="hint">已更新为最新数据</span></h3>${klineSvg(s)}`;bindKline(s)}})}
+    refreshKline(s).then(ok=>{const r=currentRoute();if(ok&&r.tab==='track'&&ckey(r.code)===ckey(s.code)){const box=$('#kcard');if(box){box.innerHTML=`<h3>日 K 线 <span class="hint">已更新为最新数据</span></h3>${klineSvg(s)}`;bindKline(s)}}})}
 }
 
 /* ---------- logs ---------- */
@@ -461,7 +459,7 @@ function opsView(){
 }
 
 /* ---------- watchlist ---------- */
-const SW={k:'pct',asc:false};
+const decTag=x=>x.decision==='accept'?(x.sent?'<span class="tag new">已提醒</span>':'<span class="tag new">采纳</span>'):x.decision==='reject'?'<span class="tag">否决</span>':'<span class="tag warn">待判断</span>';
 function wq(w){const L=S.live['w:'+w.code],sn=w.snap||{};
   return Object.assign({price:sn.price,prev:sn.prev_close,pct:sn.pct,high:sn.high,low:sn.low,volRatio:sn.volume_ratio,amount:sn.amount_wan,time:sn.quote_time},L||{})}
 /* 点击截断文字弹出全文（.pop[data-full]）；点空白处 / Esc / 滚动关闭，不触发所在行的跳转 */
@@ -479,43 +477,8 @@ function bindPop(){
   });
 }
 document.addEventListener('click',closePop);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closePop()});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(document.getElementById('pop'))closePop();else if(currentRoute().tab==='track'&&currentRoute().code)location.hash='#track'});
 addEventListener('scroll',e=>{if(!(e.target.closest&&e.target.closest('#pop')))closePop()},true);
-function watchView(){
-  const W=D.watch||[];
-  if(!W.length){$('#view').innerHTML='<div class="card section empty"><b>还没有自选股</b>在 watchlist.csv 中按「代码,名称,行业,加入日期,来源,关注要点」每只一行，重新生成控制台后显示。</div>';return}
-  const rel=(p,v)=>isNum(p)&&isNum(v)&&v?(p/v-1)*100:null;
-  const rows=W.map(w=>{const q=wq(w),t=w.tech||{},sg=(w.signals||[])[0];
-    return {w,q,t,sg,name:w.name,pct:q.pct,vr:q.volRatio,ma20:rel(q.price,t.ma20),ma60:rel(q.price,t.ma60),h20:rel(q.price,t.high20),l20:rel(q.price,t.low20),c20:t.chg20_pct,
-      sig:sg?sg.date+(sg.time||''):''}});
-  const k=SW.k,dir=SW.asc?1:-1;
-  rows.sort((a,b)=>{const x=a[k],y=b[k];if(typeof x==='string'||typeof y==='string')return dir*String(x||'').localeCompare(String(y||''),'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))});
-  const th=(key,label,l)=>`<th class="sortable ${l?'l':''} ${SW.k===key?'sorted'+(SW.asc?' asc':''):''}" data-wsort="${key}">${label}</th>`;
-  const decTag=s=>s.decision==='accept'?(s.sent?'<span class="tag new">已提醒</span>':'<span class="tag new">采纳</span>'):s.decision==='reject'?'<span class="tag">否决</span>':'<span class="tag warn">待判断</span>';
-  const tbl=`<div class="tbl-wrap"><table class="hold"><thead><tr>${th('name','名称',1)}<th>现价</th>${th('pct','涨跌幅')}${th('vr','量比')}${th('ma20','距MA20')}${th('ma60','距MA60')}${th('h20','距前20日高')}${th('l20','距前20日低')}${th('c20','近20日')}${th('sig','最近信号',1)}<th class="l">关注要点</th></tr></thead><tbody>`+
-    rows.map(({w,q,t,sg,ma20,ma60,h20,l20})=>{const d=2,newAnn=w.snap&&w.snap.announcements_new&&w.snap.announcements_new.length;
-      const isC=cands.some(c=>c.code===w.code);
-      return `<tr${isC?` data-code="${esc(w.code)}" style="cursor:pointer" title="点击查看个股详情"`:''}><td class="l name"><b>${esc(w.name)}</b>${isC?grpTag('cand'):''}<span class="code">${esc(w.code)} · ${esc(w.industry)}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
-      <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td><td class="num">${fx(q.volRatio)}</td>
-      <td class="num ${cls(ma20)}">${pct(ma20,1)}</td><td class="num ${cls(ma60)}">${pct(ma60,1)}</td><td class="num ${cls(h20)}">${pct(h20,1)}</td><td class="num ${cls(l20)}">${pct(l20,1)}</td>
-      <td class="num ${cls(t.chg20_pct)}">${pct(t.chg20_pct,1)}</td>
-      <td class="l small">${sg?`${esc(sg.date.slice(4,6)+'-'+sg.date.slice(6))} ${esc(sg.time||'')} ${esc(sg.label)} ${decTag(sg)}`:'<span class="muted">-</span>'}</td>
-      <td class="l"><div class="stance pop" data-full="${esc(w.focus)}" title="点击查看全文">${esc(w.focus)}</div></td></tr>`}).join('')+'</tbody></table></div>';
-  const allSig=[];W.forEach(w=>(w.signals||[]).forEach(s=>allSig.push({w,s})));allSig.sort((a,b)=>(b.s.date+(b.s.time||'')).localeCompare(a.s.date+(a.s.time||'')));
-  const sigHtml=allSig.length?`<div class="timeline">${allSig.slice(0,30).map(({w,s})=>`<div class="tl ${s.sent?'sent':''}"><div class="h"><b class="num">${esc(s.date.slice(4,6)+'-'+s.date.slice(6))} ${esc(s.time||'')}</b> · ${esc(s.label)} · <b>${esc(w.name)}</b> ${decTag(s)}</div>
-    <div class="sig">${esc(s.price)}${s.zone?` 区间 ${esc(s.zone.join('~'))}`:''}${s.qty?` · ${esc(s.qty)} 股`:''} — ${esc(s.reason||'')}${s.note?`<div class="small muted">判断：${esc(s.note)}</div>`:''}</div></div>`).join('')}</div>`
-    :'<div class="empty">近 10 天没有自选股信号</div>';
-  const anns=[];W.forEach(w=>(w.announcements||[]).forEach(a=>anns.push({w,a})));anns.sort((x,y)=>(y.a.date||'').localeCompare(x.a.date||''));
-  const annHtml=anns.length?`<ul class="list">${anns.slice(0,20).map(({w,a})=>`<li><span class="d">${esc((a.date||'').slice(5,16))}</span><span><b style="font-weight:600">${esc(w.name)}</b> · <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a></span></li>`).join('')}</ul>`:'<div class="empty">近 30 天没有公告</div>';
-  const src=[...new Set(W.map(w=>w.source).filter(Boolean))].join('、');
-  $('#view').innerHTML=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>自选股 <span class="hint">${W.length} 只 · ${esc(src)} · 只找买点（👀自选低吸 / 👀自选突破），技术位为前一交易日及以前</span></h3></div>${tbl}</div>
-    <div class="grid two section"><div class="card"><h3>自选股信号 <span class="hint">近 10 天 · data/report/signals/</span></h3><div style="max-height:520px;overflow:auto">${sigHtml}</div></div>
-    <div class="card"><h3>自选股公告 <span class="hint">近 30 天 · data/announcements/</span></h3><div style="max-height:520px;overflow:auto">${annHtml}</div></div></div>`;
-  document.querySelectorAll('th[data-wsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.wsort;if(SW.k===k)SW.asc=!SW.asc;else{SW.k=k;SW.asc=k==='name'}render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
-  bindPop();
-}
-
 /* ---------- 长线 & 政策（core_auto.json） ---------- */
 const CF={f:'all',k:null,asc:false};
 const TIER={hot:'高景气',neutral:'中性',cold:'低景气'},TIER_R={cold:0,neutral:1,hot:2};
@@ -524,11 +487,11 @@ const ckey=c=>String(c||'').replace(/\D/g,'').replace(/^0+/,'');
 const coreRow=code=>D.core&&(D.core.advice||[]).find(r=>ckey(r.code)===ckey(code));
 const stockOf=code=>stocks.find(s=>ckey(s.code)===ckey(code));
 const detailOf=code=>{const d=D.core&&D.core.detail;if(!d)return null;const k=Object.keys(d).find(c=>ckey(c)===ckey(code));return k?d[k]:null};
-const GL={core:'长线',trade:'交易',watch:'待观察',cand:'候选'};
+const GL={core:'长线',trade:'交易',watch:'待观察',cand:'候选',self:'自选'};
 const ZN={buy:'买入区',hold:'持有区',sell_half:'卖出区（卖一半）',sell_all:'清仓区',na:'无法定价'};
 function planOf(code){const P=(D.sleeves&&D.sleeves.plans)||{};const k=Object.keys(P).find(c=>ckey(c)===ckey(code));return k?P[k]:null}
 /* 两仓归属：执行计划（holding_horizon.json）为准；没有计划的回退到长线复查分类 */
-function grpOf(s){if(s.cand)return 'cand';const pl=planOf(s.code);if(pl)return pl.sleeve;const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
+function grpOf(s){if(s.cand)return 'cand';if(s.watch)return 'self';const pl=planOf(s.code);if(pl)return pl.sleeve;const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
 const sleeveOf=s=>grpOf(s)==='trade'?'trade':'core';   // 待观察仍计入长线仓
 const SL={core:{name:'长线仓',horizon:'6–12 个月分批兑现',color:'#3a63f3'},trade:{name:'交易仓',horizon:'3 个月内分批兑现',color:'#ea580c'}};
 const grpTag=(g,cl='')=>`<span class="tag g-${g} ${cl}">${GL[g]||g}</span>`;
@@ -566,44 +529,48 @@ function advParts(a){a=String(a||'');const i=a.search(/[：｜]/);const verb=(i>
 function advCls(v){return /^(买入|补仓)/.test(v)?'new':/^(卖一半|清仓)/.test(v)?'ok':/^只做T/.test(v)?'warn':/^(候补|观察)/.test(v)?'etf':''}
 function pbar(v,max){if(!isNum(v)||!v)return '<div class="pbar"><b></b></div>';const w=Math.min(50,Math.abs(v)/(max||10)*50);
   return `<div class="pbar"><b></b><i style="${v>0?`left:50%;width:${w}%;background:var(--up)`:`right:50%;width:${w}%;background:var(--down)`}"></i></div>`}
-function coreView(){
-  const C=D.core;
-  if(!C){$('#view').innerHTML='<div class="card section empty"><b>还没有长线仓复查结果</b>运行 fw core review 生成 core_auto.json 后，重新生成控制台。</div>';return}
-  const sm=C.summary||{},P=C.policy||{},pp=P.params||{},maxp=pp.max_points||10,hl=pp.half_life_days||{};
-  const kpi=(l,v,s,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v num ${c}">${v}</div><div class="s">${s}</div></div>`;
+/* ---------- 股市追踪：持仓 + 自选一张总表（同一只只出现一行），点行在右侧抽屉看详情；下方近期动态、行业景气与政策 ---------- */
+const TF={f:'all',k:null,asc:false,order:[],dcode:null};
+const GRANK={core:0,watch:1,trade:2,cand:3,self:4};
+const W_OBJ={};
+function trackItems(){
+  const out=[],seen=new Set(),wm={};
+  (D.watch||[]).forEach(w=>{wm[ckey(w.code)]=w});
+  stocks.forEach(s=>{seen.add(ckey(s.code));out.push({s,w:wm[ckey(s.code)]||null})});
+  (D.watch||[]).forEach(w=>{const k=ckey(w.code);if(seen.has(k))return;seen.add(k);
+    let s=cands.find(c=>ckey(c.code)===k);
+    if(!s){s=W_OBJ[w.code]||(W_OBJ[w.code]={});
+      Object.assign(s,{code:w.code,name:w.name,key:w.key||w.code,tencent:w.tencent,watch:true,type:'自选',currency:'CNY',shares:null,available:null,cost:null,
+        stance:w.focus||'',source:w.source,added:w.added,industry:w.industry,snap:Object.assign({},w.snap||{},{tech:w.tech}),announcements:w.announcements||[]});
+      if(!S.klines[w.code])S.klines[w.code]=[]}
+    out.push({s,w})});
+  cands.forEach(s=>{const k=ckey(s.code);if(!seen.has(k)){seen.add(k);out.push({s,w:null})}});
+  return out.map(x=>Object.assign(x,{g:grpOf(x.s)}))}
+function trackRow(it){
+  const {s,w,g}=it,q=quoteOf(s),t=(s.snap&&s.snap.tech)||{},cr=coreRow(s.code),px=q.price;
+  const rel=v=>isNum(px)&&isNum(v)&&v?(px/v-1)*100:null;
+  const up=cr&&isNum(cr.target)&&isNum(px)&&px?(cr.target/px-1)*100:(cr?cr.upside:null);
+  const sg=w&&(w.signals||[])[0];
+  return {s,w,g,q,cr,sg,name:s.name,pct:q.pct,ma20:rel(t.ma20),h20:rel(t.high20),l20:rel(t.low20),up,pp:cr?cr.pp:null,
+    sig:sg?sg.date+(sg.time||''):'',note:(w&&w.focus)||s.stance||''}}
+const TFL={all:['全部',()=>true],core:['长线',r=>r.g==='core'],trade:['交易',r=>r.g==='trade'],watch:['待观察',r=>r.g==='watch'],
+  self:['自选',r=>r.g==='cand'||r.g==='self'],buy:['建议买入',r=>r.cr&&/^(买入|补仓)/.test(r.cr.advice)],policy:['政策相关',r=>!!r.pp]};
+function feedHtml(items){
+  const since=new Date(Date.now()-30*864e5).toISOString().slice(0,10),ev=[];
+  items.forEach(({s,w})=>{
+    ((w&&w.signals)||[]).forEach(x=>ev.push({t:`${x.date.slice(0,4)}-${x.date.slice(4,6)}-${x.date.slice(6)} ${x.time||''}`,s,x}));
+    (s.announcements||[]).forEach(a=>{if((a.date||'').slice(0,10)>=since)ev.push({t:(a.date||'').slice(0,16),s,a})})});
+  ev.sort((a,b)=>b.t.localeCompare(a.t));
+  if(!ev.length)return '<div class="empty">近 30 天没有信号和公告</div>';
+  return `<div class="timeline">${ev.slice(0,40).map(e=>{const nm=`<a href="#track/${esc(e.s.code)}"><b>${esc(e.s.name)}</b></a>`;
+    return e.x?`<div class="tl ${e.x.sent?'sent':''}"><div class="h"><b class="num">${esc(e.t.slice(5))}</b> · <span class="tag new">信号</span> ${nm} · ${esc(e.x.label)} ${decTag(e.x)}</div>
+      <div class="sig">${esc(e.x.price)}${e.x.zone?` 区间 ${esc(e.x.zone.join('~'))}`:''} — ${esc(e.x.reason||'')}${e.x.note?`<div class="small muted">判断：${esc(e.x.note)}</div>`:''}</div></div>`
+    :`<div class="tl"><div class="h"><b class="num">${esc(e.t.slice(5))}</b> · <span class="tag">公告</span> ${nm}</div><div><a href="${esc(e.a.url)}" target="_blank" rel="noopener">${esc(e.a.title)}</a></div></div>`}).join('')}</div>`}
+function policyHtml(){
+  const C=D.core;if(!C)return '<div class="card section empty"><b>还没有长线复查结果</b>运行 fw core review 生成 core_auto.json 后刷新。</div>';
+  const P=C.policy||{},pp=P.params||{},maxp=pp.max_points||10,hl=pp.half_life_days||{};
   const upInd=(P.industries||[]).filter(x=>(TIER_R[x.tier]??1)!==(TIER_R[x.tier_base]??1));
-  let h=`<div class="grid kpis">
-    ${kpi('复查日期',esc((C.generated_at||C.asof||'-').slice(0,16)),'<span class="muted">core_auto.json · 每周五复查</span>')}
-    ${kpi('长线仓',`${sm.n_core??'-'} / ${sm.max_positions??'-'} 只`,`<span class="muted">市值 ${yuan(sm.core_value)} · 预算 ${yuan(sm.core_budget)}</span>`)}
-    ${kpi('长线剩余可买',yuan(sm.core_room_left),'<span class="muted">按目标仓位分批</span>')}
-    ${kpi('交易仓',yuan(sm.trade_value),sm.trade_over?`<span class="up">超预算 ${yuan(sm.trade_over)}，只卖不买</span>`:`<span class="muted">预算 ${yuan(sm.trade_budget)}</span>`,sm.trade_over?'up':'')}
-    ${kpi('有效政策事件',(P.active||[]).length+' 个',`<span class="muted">${P.enabled===false?'政策加分已关闭':'按 '+esc(P.asof||'')+' 衰减'}</span>`)}
-    ${kpi('因政策跨档行业',upInd.length+' 个',`<span class="muted">${esc(upInd.map(x=>x.name).join('、')||'无')}</span>`)}
-  </div>`;
-  // 个股建议总表
-  let rows=(C.advice||[]).map(r=>{const lp=livePx(r.code),px=isNum(lp)?lp:r.price;
-    return Object.assign({},r,{px,live:isNum(lp),up:isNum(px)&&isNum(r.target)&&px?(r.target/px-1)*100:r.upside})});
-  const F={all:()=>true,held:r=>r.held,buy:r=>/^(买入|补仓)/.test(r.advice),policy:r=>r.pp,left:r=>/左侧/.test(r.advice)};
-  rows=rows.filter(F[CF.f]||F.all);
-  if(CF.k){const dir=CF.asc?1:-1;rows.sort((a,b)=>dir*((isNum(a[CF.k])?a[CF.k]:-Infinity)-(isNum(b[CF.k])?b[CF.k]:-Infinity)))}
-  const th=(k,l,cl)=>`<th class="sortable ${cl||''} ${CF.k===k?'sorted'+(CF.asc?' asc':''):''}" data-csort="${k}">${l}</th>`;
-  const fb=(k,l)=>`<button class="btn ${CF.f===k?'on':''}" data-cf="${k}">${l}</button>`;
-  const tbl=`<div class="tbl-wrap"><table class="hold"><thead><tr><th class="l">名称</th><th class="l">行业</th>${th('score','景气 基础→最终（政策）','l')}${th('pp','政策分')}<th class="l">档位</th>
-    <th>现价</th><th>目标价</th>${th('up','空间')}<th class="l">分区</th><th class="l">建议</th><th class="l">政策要点</th></tr></thead><tbody>`+
-    rows.map(r=>{const a=advParts(r.advice),d=/^(1|5)/.test(r.code)?3:2,
-      tu=(TIER_R[r.tier_key]??1)>(TIER_R[r.tier_base_key]??1),td=(TIER_R[r.tier_key]??1)<(TIER_R[r.tier_base_key]??1);
-      return `<tr class="${r.held?'held':''}" ${stockOf(r.code)?`data-code="${esc(stockOf(r.code).code)}"`:''}>
-      <td class="l name"><b>${esc(r.name)}</b><span class="code">${esc(r.code)}</span><span class="tag ${r.held?'etf':''}">${esc(r.who)}</span></td>
-      <td class="l small">${esc(r.industry)}</td><td class="l num small">${esc(r.heat)}</td>
-      <td><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end"><span class="num small ${cls(r.pp)}">${r.pp?sign(r.pp)+fx(r.pp,1):'-'}</span>${pbar(r.pp,r.kind==='etf'||!r.held?maxp:maxp)}</div></td>
-      <td class="l small">${esc(r.tier_key?TIER[r.tier_key]:r.tier||'-')}${tu?'<span class="tag new" title="政策分衰减后会回落，需业绩验证">政策上调</span>':td?'<span class="tag ok">政策下调</span>':''}</td>
-      <td class="num">${isNum(r.px)?fx(r.px,d):'-'}${r.live?'':' <span class="muted small" title="复查时价格">*</span>'}</td>
-      <td class="num">${isNum(r.target)?fx(r.target,d):'-'}</td><td class="num ${cls(r.up)}">${pct(r.up,1)}</td>
-      <td class="l small">${esc(r.zone||'-')}</td>
-      <td class="l"><div class="adv"><span class="tag ${advCls(a.verb)}">${esc(a.verb)}</span>${a.rest?`<span class="r">${esc(a.rest)}</span>`:''}</div></td>
-      <td class="l"><div class="pstance" title="${esc(r.policy)}">${esc(r.policy)}</div></td></tr>`}).join('')+'</tbody></table></div>';
-  h+=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>个股建议总表 <span class="hint">持仓 + 买入区 / 政策相关自选 · 建议以系统动作为准，政策只通过景气分影响估值参数和空位排序 · 现价实时、空间按实时价重算（* 为复查时价格），分区来自复查</span></h3>
-    <div class="filters">${fb('all','全部')}${fb('held','持仓')}${fb('buy','买入 / 补仓')}${fb('policy','政策相关')}${fb('left','左侧观察')}</div></div>${tbl}</div>`;
+  let h='';
   // 政策事件 + 行业景气
   const ev=(P.active||[]).map(e=>`<div class="ev"><div class="m"><span class="num">${esc(e.date)}</span><span class="tag etf">${esc(PTYPE[e.type]||e.type)} · 半衰期 ${esc(e.half_life_days||hl[e.type]||'-')} 天</span><span>已过 ${esc(e.age_days)} 天</span></div>
     <div class="t">${e.url?`<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.title)}</a>`:esc(e.title)}</div>
@@ -623,10 +590,47 @@ function coreView(){
       <div class="small muted" style="margin-top:10px">半衰期：${Object.entries(hl).map(([k,v])=>`${esc(PTYPE[k]||k)} ${esc(v)} 天`).join(' · ')}。事件库 policy_signals.json，录入规则 data/research/policy/PROMPT.md。</div></div></div>`;
   if(C.report)h+=`<div class="card section"><h3>最新政策信号报告 <span class="hint">${esc(C.report.name)}</span></h3><details class="fold" open><summary>展开 / 收起</summary><div class="md">${md(C.report.md)}</div></details></div>`;
   if((C.errors||[]).length)h+=`<div class="errs">复查数据缺失：${esc(C.errors.join('；'))}</div>`;
+  return h.replace('<h3>有效政策事件 <span class="hint">',`<h3>有效政策事件 <span class="hint">${(P.active||[]).length} 个 · 因政策跨档行业：${esc(upInd.map(x=>x.name).join('、')||'无')} · `)}
+function trackView(code){
+  const items=trackItems(),all=items.map(trackRow);
+  const rows=all.filter((TFL[TF.f]||TFL.all)[1]);
+  if(TF.k){const k=TF.k,dir=TF.asc?1:-1;rows.sort((a,b)=>{const x=a[k],y=b[k];
+    if(k==='name'||k==='sig')return dir*String(x||'').localeCompare(String(y||''),'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))})}
+  else rows.sort((a,b)=>(GRANK[a.g]-GRANK[b.g])||((isNum(b.pct)?b.pct:-99)-(isNum(a.pct)?a.pct:-99)));
+  TF.order=rows.map(r=>r.s.code);
+  const th=(k,l,cl='')=>`<th class="sortable ${cl} ${TF.k===k?'sorted'+(TF.asc?' asc':''):''}" data-tsort="${k}">${l}</th>`;
+  const fbar=`<div class="fbar">${Object.entries(TFL).map(([k,[l,f]])=>`<button class="btn ${TF.f===k?'on':''}" data-tf="${k}">${l}<span class="n">${all.filter(f).length}</span></button>`).join('')}</div>`;
+  const C=D.core||{},asof=(C.generated_at||C.asof||'').slice(0,16);
+  const body=rows.length?rows.map(r=>{const {s,q,cr,sg}=r,d=priceDigits(s),a=cr?advParts(cr.advice):null,newAnn=r.w&&r.w.snap&&(r.w.snap.announcements_new||[]).length;
+    return `<tr data-code="${esc(s.code)}" class="${ckey(s.code)===ckey(code)?'sel':''}"><td class="l name"><b>${esc(s.name)}</b>${grpTag(r.g)}${thTags(s.thesis)}<span class="code">${esc(s.key||s.code)}${s.industry?' · '+esc(s.industry):''}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
+      <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td>
+      <td class="num ${cls(r.ma20)}">${pct(r.ma20,1)}</td><td class="num ${cls(r.h20)}">${pct(r.h20,1)}</td><td class="num ${cls(r.l20)}">${pct(r.l20,1)}</td>
+      <td class="l small">${esc(cr&&cr.zone||'-')}</td><td class="num">${cr&&isNum(cr.target)?fx(cr.target,d):'-'}</td><td class="num ${cls(r.up)}">${pct(r.up,1)}</td>
+      <td class="num small ${cls(r.pp)}">${r.pp?sign(r.pp)+fx(r.pp,1):'-'}</td>
+      <td class="l">${a?`<span class="tag ${advCls(a.verb)}" title="${esc(cr.advice)}">${esc(a.verb)}</span>`:'<span class="muted">-</span>'}</td>
+      <td class="l small">${sg?`${esc(sg.date.slice(4,6)+'-'+sg.date.slice(6))} ${esc(sg.time||'')} ${esc(sg.label)} ${decTag(sg)}`:'<span class="muted">-</span>'}</td>
+      <td class="l">${r.note?`<div class="stance pop" data-full="${esc(r.note)}" title="点击查看全文">${esc(r.note)}</div>`:'<span class="muted">-</span>'}</td></tr>`}).join('')
+    :`<tr><td colspan="13" class="empty">没有「${esc(TFL[TF.f][0])}」标的</td></tr>`;
+  let h=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>股市追踪 <span class="hint">持仓 ${stocks.length} + 自选 ${(D.watch||[]).length}，共 ${all.length} 只 · 分区 / 目标价 / 建议来自长线复查${asof?'（'+esc(asof)+'）':''}，空间按实时价重算 · 自选只找买点 · 点行在右侧看详情</span></h3>${fbar}</div>
+    <div class="tbl-wrap"><table class="hold"><thead><tr>${th('name','名称','l')}<th>现价</th>${th('pct','涨跌幅')}${th('ma20','距MA20')}${th('h20','距20日高')}${th('l20','距20日低')}<th class="l">分区</th><th>目标价</th>${th('up','空间')}${th('pp','政策分')}<th class="l">建议</th>${th('sig','最近信号','l')}<th class="l">要点 / 定位</th></tr></thead><tbody>${body}</tbody></table></div></div>
+    <div class="card section"><h3>近期动态 <span class="hint">自选信号（近 10 天）+ 全部标的公告（近 30 天），按时间倒序</span></h3><div style="max-height:520px;overflow:auto">${feedHtml(items)}</div></div>
+    ${policyHtml()}`;
+  const it=code?items.find(x=>ckey(x.s.code)===ckey(code)):null;
+  if(it){const idx=TF.order.findIndex(c=>ckey(c)===ckey(code));
+    h+=`<div class="drawer-mask" id="dmask"></div><aside class="drawer${TF.dcode===it.s.code?'':' anim'}" id="drawer"><div class="dhead"><button class="btn" data-dnav="-1" ${idx<=0?'disabled':''} title="上一只（当前筛选与排序）">‹</button><button class="btn" data-dnav="1" ${idx<0||idx>=TF.order.length-1?'disabled':''} title="下一只">›</button>
+      <span class="small muted">${idx>=0?`${idx+1} / ${TF.order.length}`:''}</span><span style="flex:1"></span><button class="btn" id="dclose" title="关闭（Esc）">✕ 关闭</button></div>${detailHtml(it.s,it.w)}</aside>`}
+  const keep=it&&TF.dcode===it.s.code,top=keep&&$('#drawer')?$('#drawer').scrollTop:0;
   $('#view').innerHTML=h;
-  document.querySelectorAll('[data-cf]').forEach(el=>el.onclick=()=>{CF.f=el.dataset.cf;render(true)});
-  document.querySelectorAll('th[data-csort]').forEach(el=>el.onclick=()=>{const k=el.dataset.csort;if(CF.k===k)CF.asc=!CF.asc;else{CF.k=k;CF.asc=false}render(true)});
-  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/stock/'+el.dataset.code});
+  document.body.classList.toggle('noscroll',!!it);
+  TF.dcode=it?it.s.code:null;
+  document.querySelectorAll('[data-tf]').forEach(el=>el.onclick=()=>{TF.f=el.dataset.tf;render(true)});
+  document.querySelectorAll('th[data-tsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.tsort;if(TF.k===k)TF.asc=!TF.asc;else{TF.k=k;TF.asc=k==='name'}render(true)});
+  document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/'+el.dataset.code});
+  bindPop();
+  if(it){const dr=$('#drawer');dr.scrollTop=top;
+    $('#dmask').onclick=()=>{location.hash='#track'};$('#dclose').onclick=()=>{location.hash='#track'};
+    dr.querySelectorAll('[data-dnav]').forEach(b=>b.onclick=()=>{const i=TF.order.findIndex(c=>ckey(c)===ckey(code))+(+b.dataset.dnav);if(TF.order[i])location.hash='#track/'+TF.order[i]});
+    bindDetail(it.s)}
 }
 
 /* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
@@ -651,29 +655,15 @@ function sectorFlowCard(){
 }
 
 /* ---------------- router ---------------- */
-/* 股市追踪 = 个股详情 / 自选股 / 长线 & 政策 三个子页签：#track/stock/<代码>、#track/watch、#track/core */
-const TRACK_SUBS=[['stock','个股详情'],['watch','自选股'],['core','长线 & 政策']];
-function currentRoute(){return routeOf(location.hash)}
-function routeOf(hash){
-  const [tab,a,b]=(hash.slice(1)||'overview').split('/');
-  const t=['overview','track','logs','ops','service','settings'].includes(tab)?tab:'overview';
-  if(t!=='track')return {tab:t,arg:a,code:a,key:t};
-  const sub=TRACK_SUBS.some(([k])=>k===a)?a:'stock';
-  return {tab:t,sub,code:sub==='stock'?b:undefined,arg:b,key:'track/'+sub};
-}
-const subTabs=sub=>`<div class="subtabs">${TRACK_SUBS.map(([k,l])=>`<a href="#track/${k}" class="${k===sub?'on':''}">${l}</a>`).join('')}</div>`;
+function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','track','logs','ops','service','settings'].includes(tab)?tab:'overview',code:arg,arg}}
 function render(soft){
   const r=currentRoute();
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.tab===r.tab));
   renderIndices();
+  if(r.tab!=='track')document.body.classList.remove('noscroll');
   const y=window.scrollY;
   if(r.tab==='overview')overview();
-  else if(r.tab==='track'){
-    if(r.sub==='stock')stockView(r.code||allS[0]&&allS[0].code);
-    else if(r.sub==='watch')watchView();
-    else coreView();
-    $('#view').insertAdjacentHTML('afterbegin',subTabs(r.sub));
-  }
+  else if(r.tab==='track')trackView(r.code);
   else if(r.tab==='logs'){if(soft)return;logsView(r.arg)}
   else if(r.tab==='ops'){if(soft)return;opsView()}
   else if(r.tab==='service'){if(soft)return;window.FW_SERVICE($('#view'))}
@@ -682,22 +672,20 @@ function render(soft){
 }
 let lastRoute=location.hash;
 window.addEventListener('hashchange',()=>{
-  const pr=routeOf(lastRoute),prev=pr.key,prevTab=pr.tab;
-  const tab=currentRoute().tab,key=currentRoute().key;
-  if(prevTab==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
+  const prev=(lastRoute.slice(1)||'overview').split('/')[0],tab=currentRoute().tab;
+  if(prev==='settings'&&tab!=='settings'&&window.FW_SETTINGS_DIRTY&&window.FW_SETTINGS_DIRTY()&&!confirm('当前配置有未保存的修改，确定离开？')){
     history.replaceState(null,'',lastRoute);return}
   lastRoute=location.hash;
   render(false);
-  if(key!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期、个股）不跳回顶部
+  if(tab!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期、打开个股抽屉）不跳回顶部
   syncData();
 });
 
 /* ---------------- 接口数据同步 ---------------- */
-const TAB_SECTIONS={overview:['portfolio','core'],'track/stock':['portfolio','core','logs'],'track/watch':['watch','core','portfolio'],
-  'track/core':['core','portfolio'],logs:['logs'],ops:['operations','logs']};
+const TAB_SECTIONS={overview:['portfolio','core'],track:['portfolio','watch','core','logs'],logs:['logs'],ops:['operations','logs']};
 let syncing=false;
 async function syncData(){
-  const tab=currentRoute().key,need=TAB_SECTIONS[tab];
+  const tab=currentRoute().tab,need=TAB_SECTIONS[tab];
   if(!need||syncing)return;
   syncing=true;
   let changed=[];
@@ -706,7 +694,7 @@ async function syncData(){
   renderFoot();
   if(!changed.length)return;
   if(changed.includes('portfolio'))applyPortfolio();
-  if(currentRoute().key!==tab)return;
+  if(currentRoute().tab!==tab)return;
   if(tab==='logs'||tab==='ops'){const y=window.scrollY;render(false);window.scrollTo(0,y)}else render(true);
 }
 function renderFoot(){
