@@ -8,8 +8,10 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
+    "apscheduler>=3.11,<4",
+    "fastapi>=0.110",
     "jsonschema>=4.20,<5",
-    "prefect>=3.9,<4",
+    "uvicorn>=0.29",
 ]
 
 # 本项目以 `python3 main.py` 运行，代码在 src/ 下按职责分子包，不作为可安装包分发。

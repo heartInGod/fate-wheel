@@ -31,8 +31,9 @@ SYSTEM_DEFAULTS = {
     "daily_dir": "data/daily",
     "db_path": "data/fw.db",
     "backup_keep_days": 30,
-    "prefect_api": "http://127.0.0.1:4200/api",
     "decide_not_before": "08:45",
+    # 单进程后台 fw-daemon：线程池大小、启动补偿回看窗口（小时）、命令队列轮询间隔（秒）
+    "daemon": {"threads": 6, "lookback_hours": 24, "poll_seconds": 1.0},
     "research": {"enabled": True, "max_questions": 5, "mcode_bin": "~/.minimax-code/bin/mcode",
                  "timeout": "5m", "max_steps": 12, "run_as_user": ""},
 }

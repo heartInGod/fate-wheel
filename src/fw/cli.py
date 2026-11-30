@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw ctl ...` / `fw flows ...` / `fw step ...`）。
+"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw ctl ...` / `fw step ...`）。
 
   fw store status                 各表行数、最近一次文件同步
   fw store holding list           当前持仓（含 T+1 推导后的可用数量）
@@ -15,19 +15,16 @@
   fw store export-csv [目录]       导出人可读的 CSV 副本（默认 data/backup/csv-<日期>/；系统不读这些文件）
   fw store backup                 在线备份 fw.db
 
-  fw ctl status [--date D]        今日各 flow 运行状态、下一次触发、worker 是否在线、通知与 LLM 用量
-  fw ctl run <flow> [--date D] [--slot HH:MM] [--local] [--no-llm] [--force]
-                                  手动触发一次 flow（默认经 Prefect 部署；--local 在当前进程直接运行）
-  fw ctl pause|resume <deployment>
+  fw ctl status [--date D]        今日各作业运行与步骤、调度（下次触发 / 暂停）、后台是否在线、最近命令、通知与 LLM 用量
+                                  （只读 fw.db，不需要连后台）
+  fw ctl run <作业> [--date D] [--slot HH:MM] [--no-llm] [--force] [--wait] [--local]
+                                  手动触发一次：写命令队列，后台一秒内执行（--wait 等到结束；--local 在当前进程直接运行，排障用）
+  fw ctl pause|resume <作业>      暂停 / 恢复定时（写 job_control，后台不在线时下次启动生效）
   fw ctl llm [--date D]           当日 LLM 调用、token、费用
   fw ctl decisions [--date D]     当日决策与校验结果
-  fw ctl reap                     把 Prefect 里残留的 运行中 / 待运行 flow run 标记为崩溃并释放部署并发槽位
-                                  （worker 启动前自动执行：旧 worker 被重启时，它的子进程已一并结束）
-
-  fw flows deploy [--paused]      注册/更新全部定时部署（src/fw/flows/deployments.py）
 
   fw step <overnight|archives|main|compute|gate|context|research|decide|intraday|review> [--date D] [--slot HH:MM] [--task T]
-                                  不经 Prefect 单独跑一步（排障用）
+                                  不经后台单独跑一步（排障用）
 """
 from __future__ import annotations
 
@@ -45,15 +42,11 @@ from fw import common as C  # noqa: E402
 
 VENV_PY = os.path.join(C.ROOT, ".venv", "bin", "python")
 
-# 命令行连正式 Prefect server（与 systemd 单元一致）；未设置时 Prefect 会起临时 server，查不到部署
-os.environ.setdefault("PREFECT_API_URL", C.system_config().get("prefect_api") or "http://127.0.0.1:4200/api")
-os.environ.setdefault("PREFECT_HOME", os.path.expanduser("~/.fate-wheel/prefect"))
-
 
 def _need_venv():
-    """Prefect / jsonschema 只装在项目 .venv：系统 python3 调用时切到 .venv 重新执行。"""
+    """APScheduler 只装在项目 .venv：系统 python3 调用时切到 .venv 重新执行。"""
     try:
-        import prefect  # noqa: F401
+        import apscheduler  # noqa: F401
         return
     except ImportError:
         pass
@@ -122,127 +115,99 @@ def cmd_store(a):
 
 # ================================================================ ctl
 
-def _prefect_status(d):
+def _schedule_status() -> dict:
+    """调度表的下次触发（按代码里的 cron 现算）+ 暂停开关 + 后台心跳。不连后台进程。"""
+    from fw import control
+    from fw.flows import schedule as S
+    now = C.now()
+    paused = control.paused_jobs()
+    alive, hb = control.daemon_alive()
+    jobs = []
+    for spec in S.JOBS.values():
+        nxt = S.next_fire(spec, now)
+        jobs.append({"job": spec.name, "paused": spec.name in paused,
+                     "next": None if spec.name in paused or not nxt else nxt.strftime("%m-%d %H:%M")})
+    return {"daemon": {"alive": alive, **(hb or {})}, "jobs": jobs}
+
+
+def _payload(a, d) -> dict:
+    p = {}
+    if a.date:
+        p["trade_date"] = d
+    if a.slot:
+        p["slot"] = a.slot
+    if a.force:
+        p["force"] = True
+    if a.no_llm:
+        p["decide_llm"] = False
+    return p
+
+
+def _run_local(job: str, payload: dict):
+    """在当前进程直接跑一次（不经后台；排障用）。run_id 带 -local，不与定时 / 手动运行冲突。"""
     import asyncio
-    from prefect.client.orchestration import get_client
+    from fw.daemon import Daemon
+    from fw.flows import schedule as S
 
-    async def run():
-        out = {"deployments": [], "workers": []}
-        async with get_client() as client:
-            for dep in await client.read_deployments():
-                nxt = None
-                try:
-                    from prefect.client.schemas.filters import DeploymentFilter, DeploymentFilterId, FlowRunFilter, FlowRunFilterState, FlowRunFilterStateType
-                    from prefect.client.schemas.sorting import FlowRunSort
-                    runs = await client.read_flow_runs(
-                        deployment_filter=DeploymentFilter(id=DeploymentFilterId(any_=[dep.id])),
-                        flow_run_filter=FlowRunFilter(state=FlowRunFilterState(type=FlowRunFilterStateType(any_=["SCHEDULED"]))),
-                        sort=FlowRunSort.EXPECTED_START_TIME_ASC, limit=1)
-                    nxt = runs[0].expected_start_time.astimezone(C.TZ).strftime("%m-%d %H:%M") if runs else None
-                except Exception:  # noqa: BLE001
-                    pass
-                out["deployments"].append({"name": dep.name, "paused": dep.paused, "next": nxt})
-            try:
-                for w in await client.read_workers_for_work_pool(os.environ.get("FW_WORK_POOL", "fw-local")):
-                    out["workers"].append({"name": w.name, "status": str(w.status), "last_heartbeat":
-                                           w.last_heartbeat_time.astimezone(C.TZ).strftime("%m-%d %H:%M:%S") if w.last_heartbeat_time else None})
-            except Exception as e:  # noqa: BLE001
-                out["workers_error"] = str(e)[:200]
-        return out
-    try:
-        return asyncio.run(run())
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"Prefect API 不可用：{e}"[:300]}
-
-
-def reap_orphans() -> dict:
-    """worker（重）启动前调用：此时不可能有真正在跑的部署 flow run，残留的 RUNNING / PENDING / CANCELLING 都是孤儿。
-    不清理的话它们一直占着部署并发槽位（CANCEL_NEW），之后的定时运行会被全部取消。"""
-    import asyncio
-    from prefect.client.orchestration import get_client
-    from prefect.client.schemas.filters import (FlowRunFilter, FlowRunFilterDeploymentId, FlowRunFilterState,
-                                                FlowRunFilterStateType)
-    from prefect.states import Crashed
-    from fw.store import db
-
-    async def run():
-        async with get_client() as client:
-            runs = await client.read_flow_runs(flow_run_filter=FlowRunFilter(
-                state=FlowRunFilterState(type=FlowRunFilterStateType(any_=["RUNNING", "PENDING", "CANCELLING"])),
-                deployment_id=FlowRunFilterDeploymentId(is_null_=False)))   # 只管 worker 跑的部署运行；--local 运行在自己的进程里
-            for r in runs:
-                await client.set_flow_run_state(r.id, Crashed(message="worker 重启时仍未结束，已中断（fw ctl reap）"), force=True)
-            return [(str(r.id), r.name, r.expected_start_time.astimezone(C.TZ).strftime("%m-%d %H:%M") if r.expected_start_time else "")
-                    for r in runs]
-    try:
-        runs = asyncio.run(run())
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"Prefect API 不可用：{e}"[:300]}
-    if runs:
-        with db.session() as conn:
-            for rid, _, _ in runs:
-                conn.execute("UPDATE job_runs SET status='failed', ended_at=?, summary=? WHERE run_id=? AND status='running'",
-                             (C.iso(), C.dumps({"error": "worker 重启，运行中断（fw ctl reap）"}, None), rid))
-    return {"crashed": [{"id": i, "name": n, "expected": t} for i, n, t in runs]}
+    async def go():
+        ctx = Daemon(threads=4).make_ctx(job, "manual", C.now().replace(microsecond=0), payload)
+        ctx = ctx.with_(run_id=ctx.run_id + "-local")
+        return await S.execute(ctx)
+    return asyncio.run(go())
 
 
 def cmd_ctl(a):
     from fw.store import db, records
     d = C.norm_date(a.date) if a.date else C.today_str()
     if a.sub == "status":
+        from fw import control
         with db.session() as conn:
             runs = records.runs_on(conn, d)
+            steps = db.rows(conn, "SELECT run_id, step, attempt, status, error FROM job_steps WHERE run_id IN "
+                                  f"({','.join('?' * len(runs))}) ORDER BY started_at", [r["run_id"] for r in runs]) if runs else []
             notes = db.rows(conn, "SELECT kind, dedup_key, status, sent_at FROM notifications WHERE sent_at LIKE ? ORDER BY id", (d + "%",))
             llm = records.llm_usage(conn, d)
-        out = {"date": d, "mode": C.system_config().get("mode"),
-               "runs": [{k: r[k] for k in ("flow", "status", "started_at", "ended_at", "late_tag", "degraded")} for r in runs],
-               "notifications": notes, "llm": llm}
-        try:
-            import prefect  # noqa: F401
-            out["prefect"] = _prefect_status(d)
-        except ImportError:
-            out["prefect"] = "（系统 python3 没装 prefect：用 .venv/bin/python main.py ctl status 查看）"
-        _p(out)
+        bad = {}
+        for s in steps:
+            if s["status"] not in ("completed", "running"):
+                bad.setdefault(s["run_id"], []).append(f"{s['step']}#{s['attempt']} {s['status']}" + (f"：{s['error'][:120]}" if s["error"] else ""))
+        _need_venv()
+        _p({"date": d, "mode": C.system_config().get("mode"), **_schedule_status(),
+            "runs": [{**{k: r.get(k) for k in ("flow", "trigger", "status", "phase", "started_at", "ended_at", "late_tag", "degraded")},
+                      **({"steps_not_ok": bad[r["run_id"]]} if r["run_id"] in bad else {})} for r in runs],
+            "commands": control.recent(5), "notifications": notes, "llm": llm})
     elif a.sub == "run":
-        flow_name = a.args[0]
-        params = {}
-        if a.date:
-            params["trade_date"] = d
-        if a.slot:
-            params["slot"] = a.slot
-        if a.force:
-            params["force"] = True
-        if a.no_llm:
-            params["decide_llm"] = False
+        from fw import control
+        job = a.args[0] if a.args else ""
+        payload = _payload(a, d)
         _need_venv()
         if a.local:
-            from fw.flows import flows as F
-            from fw.flows import selection as FS
-            fn = getattr(F, flow_name, None) or getattr(FS, flow_name)
-            if flow_name == "stock_selection":
-                params.pop("decide_llm", None)
-            _p(fn(**params))
+            _p(_run_local(job, payload))
+            return
+        try:
+            cid = control.enqueue(job, "run", payload)
+        except ValueError as e:
+            sys.exit(str(e))
+        alive, _ = control.daemon_alive()
+        out = {"command_id": cid, "job": job, "payload": payload}
+        if not alive:
+            out["warning"] = "后台心跳超过 90 秒没有更新：fw-daemon 可能没在运行（fw start）；命令 10 分钟内没被接手会作废"
+        if a.wait:
+            r = control.wait(cid, timeout=12 * 3600, interval=2)
+            out.update(status=r and r["status"], result=r and r["result"], error=r and r["error"])
         else:
-            from prefect.deployments import run_deployment
-            fr = run_deployment(f"{flow_name}/{flow_name}", parameters=params, timeout=0)
-            _p({"flow_run_id": str(fr.id), "name": fr.name, "ui": f"http://127.0.0.1:4200/runs/flow-run/{fr.id}"})
+            r = control.wait(cid, timeout=3, until=("running", "done", "failed"))
+            out.update(status=r and r["status"], error=r and r["error"])
+        _p(out)
     elif a.sub in ("pause", "resume"):
-        _need_venv()
-        import asyncio
-        from prefect.client.orchestration import get_client
-
-        async def run():
-            async with get_client() as client:
-                dep = await client.read_deployment_by_name(f"{a.args[0]}/{a.args[0]}")
-                if a.sub == "pause":
-                    await client.pause_deployment(dep.id)
-                else:
-                    await client.resume_deployment(dep.id)
-                return {"deployment": dep.name, "paused": a.sub == "pause"}
-        _p(asyncio.run(run()))
-    elif a.sub == "reap":
-        _need_venv()
-        _p(reap_orphans())
+        from fw import control
+        try:
+            cid = control.enqueue(a.args[0] if a.args else "", a.sub)
+        except ValueError as e:
+            sys.exit(str(e))
+        r = control.wait(cid, timeout=3)
+        _p({"command_id": cid, "job": a.args[0], "paused": a.sub == "pause", "applied": bool(r and r["status"] == "done"),
+            "note": "" if r and r["status"] == "done" else "已写入 job_control：后台不在线，下次启动时生效"})
     elif a.sub == "llm":
         with db.session() as conn:
             _p({"usage": records.llm_usage(conn, d), "calls": db.rows(conn, "SELECT task, model, steps, requests, invalid_outputs, revisions, "
@@ -259,17 +224,7 @@ def cmd_ctl(a):
         print(__doc__)
 
 
-# ================================================================ flows / step
-
-def cmd_flows(a):
-    _need_venv()
-    if a.sub == "deploy":
-        from fw.flows.deployments import deploy_all
-        for line in deploy_all(paused=a.paused):
-            print(line)
-    else:
-        print(__doc__)
-
+# ================================================================ step
 
 def cmd_step(a):
     d = C.norm_date(a.date) if a.date else C.today_str()
@@ -322,14 +277,14 @@ def main(argv=None):
         ap.add_argument(opt)
     for opt in ("--cash", "--mv", "--pnl", "--shares", "--available", "--cost"):
         ap.add_argument(opt, type=float)
-    for opt in ("--local", "--force", "--no-llm", "--paused"):
+    for opt in ("--local", "--force", "--no-llm", "--wait"):
         ap.add_argument(opt, action="store_true")
     ap.add_argument("-h", "--help", action="store_true")
     a = ap.parse_args(argv)
     if a.help or not a.group:
         print(__doc__)
         return 0
-    {"store": cmd_store, "ctl": cmd_ctl, "flows": cmd_flows, "step": cmd_step}.get(a.group, lambda _a: print(__doc__))(a)
+    {"store": cmd_store, "ctl": cmd_ctl, "step": cmd_step}.get(a.group, lambda _a: print(__doc__))(a)
     return 0
 
 

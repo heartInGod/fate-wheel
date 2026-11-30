@@ -2,7 +2,7 @@
 
 只取数、不做判断。接口函数原样复用（限速、熔断、回退都在 _http.py 里）。
 
-四个盘前 collector 可以并行（Prefect 里用全局并发 net=1 串行联网）：
+四个盘前 collector 可以并行（后台 Runner 用进程内 net=1 闸串行联网）：
   collect_overnight  指数/开市状态、商品、快讯与政策快讯、ETF 份额
   sync_archives      持仓 + 自选的公告档案增量同步、资料档案刷新
   collect_main       账户、持仓逐只（行情/技术位/近 5 日资金/两融/新闻/前提）、自选、ETF 溢价、

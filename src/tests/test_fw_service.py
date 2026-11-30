@@ -1,4 +1,4 @@
-"""fw start / stop / view：只测分派与启停顺序（systemctl 全部 mock，不动真实服务）。"""
+"""fw start / stop / view：只测分派、启停与健康检查判断（systemctl 与健康检查全部 mock，不动真实服务）。"""
 import os
 import sys
 import unittest
@@ -10,24 +10,24 @@ from fw import service as S  # noqa: E402
 
 
 class FakeSystemd:
-    """按 systemctl 动作维护各单元的运行状态。"""
+    """维护 fw-daemon 单元的运行状态；健康检查跟随单元状态。"""
 
-    def __init__(self, active=()):
-        self.state = {u: u in active for u in (S.SERVER, S.WORKER, S.WEB)}
-        self.calls = []
+    def __init__(self, active=False, healthy=True):
+        self.active, self.healthy, self.calls = active, healthy, []
 
     def systemctl(self, verb, unit):
         self.calls.append((verb, unit))
-        self.state[unit] = verb in ("start", "restart")
+        self.active = verb in ("start", "restart")
         return 0
 
     def patches(self):
-        return [mock.patch.object(S, "is_active", side_effect=lambda u: self.state.get(u, False)),
+        return [mock.patch.object(S, "is_active", side_effect=lambda u=S.DAEMON: self.active),
                 mock.patch.object(S, "_systemctl", side_effect=self.systemctl),
                 mock.patch.object(S, "installed", return_value=True),
-                mock.patch.object(S, "server_healthy", return_value=True),
+                mock.patch.object(S, "health", side_effect=lambda timeout=3: {"pid": 1, "scheduler": True}
+                                  if self.active and self.healthy else None),
                 mock.patch.object(S, "running_flows", return_value=[]),
-                mock.patch.object(S, "status_line", return_value="")]
+                mock.patch.object(S, "_wait", side_effect=lambda pred, s: pred())]
 
 
 def run(fake, fn):
@@ -45,20 +45,19 @@ class ServiceTest(unittest.TestCase):
     def test_start_when_stopped_and_restart_when_running(self):
         f = FakeSystemd()
         self.assertEqual(run(f, S.start), 0)
-        self.assertEqual(f.calls, [("start", S.SERVER), ("start", S.WORKER), ("start", S.WEB)])
-        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
+        self.assertEqual(f.calls, [("start", S.DAEMON)])
+        f = FakeSystemd(active=True)
         self.assertEqual(run(f, S.start), 0)
-        self.assertEqual(f.calls, [("restart", S.SERVER), ("restart", S.WORKER), ("restart", S.WEB)])
+        self.assertEqual(f.calls, [("restart", S.DAEMON)])
 
-    def test_restart_backend_leaves_web_alone(self):
-        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
-        self.assertEqual(run(f, S.restart_backend), 0)
-        self.assertEqual(f.calls, [("restart", S.SERVER), ("restart", S.WORKER)])
+    def test_start_fails_without_health(self):
+        f = FakeSystemd(healthy=False)
+        self.assertEqual(run(f, S.start), 1)
 
-    def test_stop_order_and_noop(self):
-        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
+    def test_stop_and_noop(self):
+        f = FakeSystemd(active=True)
         self.assertEqual(run(f, S.stop), 0)
-        self.assertEqual(f.calls, [("stop", S.WEB), ("stop", S.WORKER), ("stop", S.SERVER)])
+        self.assertEqual(f.calls, [("stop", S.DAEMON)])
         f = FakeSystemd()
         self.assertEqual(run(f, S.stop), 0)
         self.assertEqual(f.calls, [])
@@ -69,12 +68,12 @@ class ServiceTest(unittest.TestCase):
             v.assert_called_once_with()
         self.assertEqual(S.main(["nope"]), 2)
 
-    def test_view_needs_web(self):
+    def test_view_needs_health(self):
         f = FakeSystemd()
         with mock.patch.object(S, "_open") as op:
             self.assertEqual(run(f, S.view), 1)
             op.assert_not_called()
-        f = FakeSystemd(active=(S.WEB,))
+        f = FakeSystemd(active=True)
         with mock.patch.object(S, "_open", return_value=True) as op:
             self.assertEqual(run(f, S.view), 0)
             self.assertTrue(op.call_args[0][0].startswith("http://localhost:"))

@@ -1,11 +1,11 @@
 {
-  "_comment": "fate-wheel 运行配置（说明见 setup/README.md；各 flow 的日历 / 截止时间 / 去重 / 前置条件在 config/guards.json）。mode：live 正式运行 / shadow 并行验证（不发通知、日志写 data/shadow/、不写线上文件）。台账（持仓 / 账户 / 成交 / 自选股）在 db_path 指向的 SQLite（唯一真源）。改 mode 后运行 fw flows deploy。web：控制台网页服务（fw-web）的监听地址与端口，只允许本机。",
+  "_comment": "fate-wheel 运行配置（说明见 setup/README.md；各作业的日历 / 截止时间 / 去重 / 前置条件在 config/guards.json，定时时间在 src/fw/flows/schedule.py）。mode：live 正式运行 / shadow 并行验证（不发通知、日志写 data/shadow/、不写线上文件），改了下次运行生效。台账（持仓 / 账户 / 成交 / 自选股）在 db_path 指向的 SQLite（唯一真源）。web：控制台监听地址与端口，只允许本机。daemon：单进程后台的线程池大小、启动补偿回看小时数、命令队列轮询秒数（web / daemon 改动需 fw start 重启后台）。",
   "mode": "live",
   "shadow_dir": "data/shadow",
   "daily_dir": "data/daily",
   "db_path": "data/fw.db",
   "backup_keep_days": 30,
-  "prefect_api": "http://127.0.0.1:4200/api",
   "decide_not_before": "08:45", "web": {"host": "127.0.0.1", "port": 8765},
+  "daemon": {"threads": 6, "lookback_hours": 24, "poll_seconds": 1.0},
   "research": {"enabled": true, "max_questions": 5, "mcode_bin": "~/.minimax-code/bin/mcode", "timeout": "5m", "max_steps": 12, "run_as_user": ""}
 }

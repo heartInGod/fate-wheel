@@ -1,4 +1,4 @@
-"""收盘 / 复盘 / 周报 / 维护作业的业务逻辑（普通函数，可脱离 Prefect 单独测试）。
+"""收盘 / 复盘 / 周报 / 维护作业的业务逻辑（普通函数，可脱离后台调度单独测试）。
 
 影子期：evaluate.py、calibrate.py、core_value review 会写线上文件（data/report/eval、rules_auto.json、
 core_auto.json），继续由旧任务执行，这里只做新系统自己的评估与复盘；切换（live）后由这里调用。

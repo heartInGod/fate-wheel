@@ -1,0 +1,24 @@
+[Unit]
+Description=fate-wheel 后台（单进程：APScheduler 调度 + 作业执行 + 控制台网页 127.0.0.1:8765）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fox
+WorkingDirectory=/home/fox/projects/fate-wheel
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+# lark-cli（飞书通知）、uv 在 ~/.local/bin；mcode 在 ~/.minimax-code/bin
+Environment=PATH=/home/fox/.local/bin:/home/fox/.minimax-code/bin:/usr/local/bin:/usr/bin:/bin
+# API Key 等放在这里（权限 600），也会被 fw.llm.config 自动读取
+EnvironmentFile=-/home/fox/.config/fate-wheel/env
+ExecStart=/home/fox/projects/fate-wheel/.venv/bin/python main.py daemon
+# 停止时先取消正在运行的作业（下次启动标记为崩溃并补偿）；卡在网络调用里的线程最多再等 30 秒
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
