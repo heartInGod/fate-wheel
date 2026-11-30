@@ -69,6 +69,9 @@ def init() -> int:
         src.close()
         # 线上的运行记录只作历史；进行中的标为线上，避免影子启动恢复时误判
         dst.execute("UPDATE job_runs SET status='live-' || status WHERE status='running'")
+        # 分界：此前的运行 / 决策 / 通知都是从线上复制来的历史，compare 只看之后影子自己产生的
+        dst.execute("INSERT OR REPLACE INTO meta(key, value, updated_at) VALUES ('shadow.started_at', ?, ?)",
+                    (dt.datetime.now().astimezone().isoformat(timespec="seconds"),) * 2)
         dst.commit()
         dst.close()
         print(f"影子库 ← 线上库在线备份：{SHADOW_DB}")
@@ -132,9 +135,11 @@ def _t(s):
 
 def compare(d: str | None = None) -> int:
     d = d or dt.date.today().isoformat()
+    since = (_rows(SHADOW_DB, "SELECT value FROM meta WHERE key='shadow.started_at'") or [{"value": ""}])[0]["value"]
     q_runs = "SELECT * FROM job_runs WHERE trade_date=? ORDER BY scheduled_at, started_at"
-    live_runs, sh_runs = _rows(LIVE_DB, q_runs, (d,)), _rows(SHADOW_DB, q_runs, (d,))
-    L = [f"# 影子对比 {d}", "", f"生成于 {_ts()}；线上 {LIVE_DB}；影子 {SHADOW_DB}", ""]
+    live_runs = [r for r in _rows(LIVE_DB, q_runs, (d,)) if (r["scheduled_at"] or r["started_at"] or "") >= since]
+    sh_runs = [r for r in _rows(SHADOW_DB, q_runs, (d,)) if (r["started_at"] or "") >= since]
+    L = [f"# 影子对比 {d}", "", f"生成于 {_ts()}；线上 {LIVE_DB}；影子 {SHADOW_DB}；影子起点 {since}（之前的影子库记录是线上历史，不计）", ""]
     problems = []
 
     def key(r):
@@ -174,7 +179,8 @@ def compare(d: str | None = None) -> int:
     q_dec = ("SELECT d.id, d.task, d.slot, d.status, COUNT(a.id) n, "
              "SUM(a.validation='rejected') rej, GROUP_CONCAT(a.code || ':' || a.action, ' ') acts "
              "FROM decisions d LEFT JOIN advices a ON a.decision_id=d.id WHERE d.trade_date=? GROUP BY d.id ORDER BY d.created_at")
-    ld, sd = {r["id"]: r for r in _rows(LIVE_DB, q_dec, (d,))}, {r["id"]: r for r in _rows(SHADOW_DB, q_dec, (d,))}
+    ld = {r["id"]: r for r in _rows(LIVE_DB, q_dec.replace("WHERE d.trade_date=?", "WHERE d.trade_date=? AND d.created_at>=?"), (d, since))}
+    sd = {r["id"]: r for r in _rows(SHADOW_DB, q_dec.replace("WHERE d.trade_date=?", "WHERE d.trade_date=? AND d.created_at>=?"), (d, since))}
     L += ["", "## 决策（模型输出本身不要求一致，看是否都产生、校验是否都通过）", "",
           "| 决策 | 线上 状态/建议/拒绝 | 影子 状态/建议/拒绝 | 影子动作 |", "|---|---|---|---|"]
     for k in sorted(set(ld) | set(sd)):
@@ -185,8 +191,9 @@ def compare(d: str | None = None) -> int:
             problems.append(f"决策 {k} 线上有、影子没有")
         L.append(f"| {k} | {fa} | {fb} | {(b or {}).get('acts') or ''} |")
 
-    q_n = ("SELECT kind, dedup_key, status FROM notifications WHERE substr(sent_at,1,10)=? ORDER BY id")
-    ln, sn = _rows(LIVE_DB, q_n, (d,)), _rows(SHADOW_DB, q_n, (d,))
+    q_n = ("SELECT kind, dedup_key, status, sent_at FROM notifications WHERE substr(sent_at,1,10)=? ORDER BY id")
+    ln = [n for n in _rows(LIVE_DB, q_n, (d,)) if (n["sent_at"] or "") >= since]
+    sn = [n for n in _rows(SHADOW_DB, q_n, (d,)) if (n["sent_at"] or "") >= since]
     dup = {k for k in [n["dedup_key"] for n in sn] if [n["dedup_key"] for n in sn].count(k) > 1}
     if dup:
         problems.append(f"影子通知 dedup_key 重复：{sorted(dup)[:5]}")
