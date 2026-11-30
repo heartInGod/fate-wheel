@@ -2,10 +2,11 @@
 
 纯静态页面 + 原生 JS，无构建步骤，由后台 fw-daemon 内的网页服务（`src/fw/webapp.py`，http://localhost:8765）提供：
 
-- `console.html`：页面骨架，引用同目录的 `style.css`、`app.js`、`cfgform.js`、`settings.js`。
+- `console.html`：页面骨架，引用同目录的 `style.css`、`app.js`、`cfglabels.js`、`cfgform.js`、`settings.js`。
 - `app.js`：持仓总览 / 股市追踪 / 分析日志 / 操作日志；通用表头排序（`table.sortable-tbl`）。
-- `settings.js`：服务运维（触发作业、暂停 / 恢复定时）与系统配置（编辑配置文件，表格 / JSON 两种模式）。
-- `cfgform.js`：系统配置的「表格」模式：把 JSON 配置渲染成可编辑的参数表 / 矩阵表，保存前收集回 JSON。
+- `settings.js`：服务运维（触发作业、暂停 / 恢复定时）与系统配置（编辑配置文件，表格 / JSON 两种模式，默认表格）。
+- `cfgform.js`：系统配置的「表格」模式：把 JSON 配置渲染成可编辑的参数表 / 矩阵表（对象列表一项一行），保存前收集回 JSON。
+- `cfglabels.js`：表格模式的中文字段名、取值中文（下拉框）和说明文字里的术语。配置新增字段后在这里补中文名，没登记的按原字段名显示。
 
 ## 数据
 

@@ -171,12 +171,14 @@
   function editorHtml() {
     if (!st.doc) return `<div class="card"><div class="empty">${esc(st.msg || '在左侧选择一份配置')}</div></div>`;
     const d = st.doc, form = st.mode === 'form';
+    const formHtml = form ? window.FW_CFGFORM.render(st.base, st.cur) : '';
+    const note = d.note && form ? window.FW_CFGFORM.note(d.note, st.base) : d.note;
     return `<div class="card">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">${esc(d.title)}</h3><span class="small muted">${esc(d.path)}</span>
         <span id="dirty" class="tag warn" style="display:none">未保存</span><span style="flex:1"></span>
         <span class="seg"><button class="btn ${form ? 'on' : ''}" data-mode="form" ${st.base ? '' : 'disabled title="文件不是合法 JSON，只能用 JSON 模式修"'}>表格</button><button class="btn ${form ? '' : 'on'}" data-mode="json">JSON</button></span></div>
-      ${d.note ? `<div class="small muted" style="margin:6px 0">${esc(d.note)}</div>` : ''}
-      ${form ? `<div class="cf-box" id="cfgForm">${window.FW_CFGFORM.render(st.base)}</div>
+      ${note ? `<div class="small muted" style="margin:6px 0">${esc(note)}</div>` : ''}
+      ${form ? `<div class="cf-box" id="cfgForm">${formHtml}</div>
         <div class="small muted" style="margin-top:6px">表格只改已有字段的值；空白的「—」格是该条目原本没有的字段，留空就不写入。加 / 删条目、改字段名请切到 JSON。</div>`
         : `<textarea class="cfg-text" id="cfgText" spellcheck="false">${esc(st.jsonText)}</textarea>`}
       <div class="cfg-form" style="margin-top:10px">
@@ -195,7 +197,7 @@
   /* 当前编辑内容 → 对象（表格模式从输入框收集；JSON 模式解析文本）。有错误时抛出，消息逐项列出 */
   function currentDoc() {
     if (st.mode === 'form') {
-      const r = window.FW_CFGFORM.collect(document.getElementById('cfgForm'), st.base);
+      const r = window.FW_CFGFORM.collect(document.getElementById('cfgForm'), st.base, st.cur);
       if (r.errors.length) throw new Error('这些格子填得不对：\n' + r.errors.join('\n'));
       return r.doc;
     }
@@ -254,7 +256,7 @@
     };
   }
 
-  /* 只替换右侧编辑器；导航和页面其余部分不重画。「运行配置」组默认用表格，其他组默认 JSON；切换过的按本次会话记住 */
+  /* 只替换右侧编辑器；导航和页面其余部分不重画。默认用表格（文件不是合法 JSON 时只能用 JSON）；切换过的按本次会话记住 */
   async function loadDoc(name) {
     const seq = ++st.seq;
     st.cur = name;
@@ -264,8 +266,7 @@
       if (seq !== st.seq) return;
       st.doc = d; st.orig = d.text; st.jsonText = d.text; st.msg = '';
       try { st.base = JSON.parse(d.text); st.origCanon = JSON.stringify(st.base); } catch (e) { st.base = null; st.origCanon = d.text; }
-      const pref = st.modePref[name] || ((d.group || (st.list.find(c => c.name === name) || {}).group) === '运行配置' ? 'form' : 'json');
-      st.mode = st.base ? pref : 'json';
+      st.mode = st.base ? (st.modePref[name] || 'form') : 'json';
     }
     catch (e) { if (seq !== st.seq) return; st.doc = null; st.msg = '读取配置失败：' + e.message; }
     renderEditor();

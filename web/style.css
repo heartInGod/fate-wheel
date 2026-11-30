@@ -156,14 +156,15 @@ table.hold tr.grp-row.s-core td{box-shadow:inset 3px 0 0 #3a63f3}table.hold tr.g
 .cf-tbl th{z-index:1}
 .cf-tbl:not(.cf-matrix) td.cf-key,.cf-tbl:not(.cf-matrix) th:first-child{width:260px}
 .cf-matrix td.cf-key,.cf-matrix th:first-child{position:sticky;left:0;background:var(--soft);z-index:2}
-.cf-key{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);font-weight:500}
+.cf-key{font-size:13px;color:var(--ink);font-weight:500;white-space:nowrap}
+.cf-matrix th{white-space:nowrap}.cf-sel{font-family:inherit;padding:2px 4px}
 .cf-in{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);max-width:520px}
 .cf-in.num{text-align:right}.cf-in:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .cf-in::placeholder{color:#b8bcc6}.cf-in.bad{border-color:#b42318;background:#fff5f5}
 .cf-lines{width:320px;resize:vertical}
 .cf-ck{width:16px;height:16px;cursor:pointer}
 .cf-note{font-size:12px;color:var(--sub);background:var(--soft);border-left:3px solid var(--line);padding:6px 10px;margin:6px 0;white-space:pre-wrap;line-height:1.55}
-.cf-sec{margin:4px 0 4px}.cf-h1,.cf-h2,.cf-h3{font-weight:600;color:var(--ink);margin:14px 0 4px;font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.cf-sec{margin:4px 0 4px}.cf-h1,.cf-h2,.cf-h3{font-weight:600;color:var(--ink);margin:14px 0 4px;font-size:13.5px}
 .cf-sec .cf-sec{padding-left:12px;border-left:2px solid var(--line)}
 
 /* 股市追踪：右侧抽屉 */
