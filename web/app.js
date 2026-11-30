@@ -464,6 +464,23 @@ function opsView(){
 const SW={k:'pct',asc:false};
 function wq(w){const L=S.live['w:'+w.code],sn=w.snap||{};
   return Object.assign({price:sn.price,prev:sn.prev_close,pct:sn.pct,high:sn.high,low:sn.low,volRatio:sn.volume_ratio,amount:sn.amount_wan,time:sn.quote_time},L||{})}
+/* 点击截断文字弹出全文（.pop[data-full]）；点空白处 / Esc / 滚动关闭，不触发所在行的跳转 */
+function closePop(){const p=document.getElementById('pop');if(p)p.remove()}
+function bindPop(){
+  closePop();
+  document.querySelectorAll('.pop[data-full]').forEach(el=>el.onclick=e=>{
+    e.stopPropagation();
+    const open=document.getElementById('pop'),same=open&&open._src===el;closePop();if(same)return;
+    const p=document.createElement('div');p.id='pop';p.className='popover';p._src=el;p.textContent=el.dataset.full;
+    p.onclick=ev=>ev.stopPropagation();document.body.appendChild(p);
+    const r=el.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;
+    let y=r.bottom+6;if(y+h>innerHeight-8)y=Math.max(8,r.top-h-6);
+    p.style.left=Math.max(8,Math.min(r.left,document.documentElement.clientWidth-w-12))+'px';p.style.top=y+'px';
+  });
+}
+document.addEventListener('click',closePop);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePop()});
+addEventListener('scroll',e=>{if(!(e.target.closest&&e.target.closest('#pop')))closePop()},true);
 function watchView(){
   const W=D.watch||[];
   if(!W.length){$('#view').innerHTML='<div class="card section empty"><b>还没有自选股</b>在 watchlist.csv 中按「代码,名称,行业,加入日期,来源,关注要点」每只一行，重新生成控制台后显示。</div>';return}
@@ -483,7 +500,7 @@ function watchView(){
       <td class="num ${cls(ma20)}">${pct(ma20,1)}</td><td class="num ${cls(ma60)}">${pct(ma60,1)}</td><td class="num ${cls(h20)}">${pct(h20,1)}</td><td class="num ${cls(l20)}">${pct(l20,1)}</td>
       <td class="num ${cls(t.chg20_pct)}">${pct(t.chg20_pct,1)}</td>
       <td class="l small">${sg?`${esc(sg.date.slice(4,6)+'-'+sg.date.slice(6))} ${esc(sg.time||'')} ${esc(sg.label)} ${decTag(sg)}`:'<span class="muted">-</span>'}</td>
-      <td class="l"><div class="stance" title="${esc(w.focus)}">${esc(w.focus)}</div></td></tr>`}).join('')+'</tbody></table></div>';
+      <td class="l"><div class="stance pop" data-full="${esc(w.focus)}" title="点击查看全文">${esc(w.focus)}</div></td></tr>`}).join('')+'</tbody></table></div>';
   const allSig=[];W.forEach(w=>(w.signals||[]).forEach(s=>allSig.push({w,s})));allSig.sort((a,b)=>(b.s.date+(b.s.time||'')).localeCompare(a.s.date+(a.s.time||'')));
   const sigHtml=allSig.length?`<div class="timeline">${allSig.slice(0,30).map(({w,s})=>`<div class="tl ${s.sent?'sent':''}"><div class="h"><b class="num">${esc(s.date.slice(4,6)+'-'+s.date.slice(6))} ${esc(s.time||'')}</b> · ${esc(s.label)} · <b>${esc(w.name)}</b> ${decTag(s)}</div>
     <div class="sig">${esc(s.price)}${s.zone?` 区间 ${esc(s.zone.join('~'))}`:''}${s.qty?` · ${esc(s.qty)} 股`:''} — ${esc(s.reason||'')}${s.note?`<div class="small muted">判断：${esc(s.note)}</div>`:''}</div></div>`).join('')}</div>`
@@ -496,6 +513,7 @@ function watchView(){
     <div class="card"><h3>自选股公告 <span class="hint">近 30 天 · data/announcements/</span></h3><div style="max-height:520px;overflow:auto">${annHtml}</div></div></div>`;
   document.querySelectorAll('th[data-wsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.wsort;if(SW.k===k)SW.asc=!SW.asc;else{SW.k=k;SW.asc=k==='name'}render(true)});
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
+  bindPop();
 }
 
 /* ---------- 长线 & 政策（core_auto.json） ---------- */
