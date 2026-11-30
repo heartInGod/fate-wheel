@@ -479,18 +479,18 @@ c = se.evaluate_position(pos(code="600000", stance="逢反弹减仓 做T 可加�
 check("长线仓：盘中只做T（不出加仓/减仓/创新低止损）",
       sorted({x["type"] for x in c} - {"alert"}), ["t_high"])
 check("min_ev_yuan 当前为 20 元", PARAMS["auto"]["sizing"]["min_ev_yuan"], 20)
-check("交易仓参数：预算 20%、价差 3%", (PARAMS["sleeves"]["trade"]["budget_frac"], PARAMS["sleeves"]["trade"]["min_move_pct"]),
-      (0.2, 3.0))
+check("交易仓参数：预算 50%（两仓 1:1）、价差 3%", (PARAMS["sleeves"]["trade"]["budget_frac"], PARAMS["sleeves"]["trade"]["min_move_pct"]),
+      (0.5, 3.0))
 _core = {"asof": DAY, "sleeves": {"600002": {"sleeve": "core"}}}
 check("归属：force > core_auto.json > 默认交易仓",
       (cv.sleeve_of("159813", PARAMS, _core), cv.sleeve_of("600002", PARAMS, _core), cv.sleeve_of("600003", PARAMS, _core)),
       ("trade", "core", "trade"))
-_ps = snap([pos(code="600002", market_value=50000), pos(code="600003", market_value=150000)], cash=300000)
+_ps = snap([pos(code="600002", market_value=50000), pos(code="600003", market_value=300000)], cash=150000)
 _ps["account"]["total_assets"] = 500000
 _pf = se.portfolio_info(_ps, PARAMS, core=_core)
 check("portfolio：只数只数长线仓；交易仓超预算算出超额",
       (_pf["n_positions"], _pf["trade_value"], _pf["trade_budget"], _pf["trade_room"], "只卖不买" in _pf["note"]),
-      (1, 150000, 100000, -50000, True))
+      (1, 300000, 250000, -50000, True))
 
 # EV 门槛 min_ev_yuan=500：只过滤、不放大数量；止损、仓位超上限的减仓不受限
 PA["auto"]["sizing"]["min_ev_yuan"] = 500
@@ -524,7 +524,7 @@ check("盘前输出动态阈值、归属与可买空间（现金底线 0）",
       ("thresholds" in pm["levels"][0], pm["levels"][0]["sleeve"], pm["cash_room_yuan"]), (True, "trade", 300000.0))
 check("run / 盘前输出 portfolio（长线仓只数、交易仓预算）",
       (ra["portfolio"]["n_positions"], pm["portfolio"]["max_positions"], pm["portfolio"]["trade_budget"],
-       pm["core"]["enabled"]), (0, 8, 100000, False))
+       pm["core"]["enabled"]), (0, 8, 250000, False))
 # open_trades：采纳的买入带 tp_price，现价到价 → take_profit；持有满 5 个交易日 → expire
 st.append_events("20261023", [{"event": "candidate", "id": "x1", "code": "600001", "name": "t", "type": "watch_dip",
                                "price": 9.0, "qty": 100, "tp_price": 9.27, "hold_days": 5, "time": "10:00"},

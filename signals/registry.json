@@ -1,5 +1,5 @@
 {
-  "_说明": "信号注册表（docs/refactor/staged_signals_design.md 第 2 节、watchlist_selection_design.md 第 3 节）。每条 = 一个 lens：系统按 cadence 在对应运行里生成信号卡，按 compression 做信息压缩（unchanged 只传一行 / brief 传摘要 / full 传完整卡，三档都进模型视野，压缩不决定是否分析）。新增信号：加一条登记 + prompts/analyzers/<名>.v1.md；字段直取型信号用 builder=fields（sources 写 security 数据里的点路径），不改循环代码。cadence：premarket / intraday / select。compression.hash_fields：参与「是否变化」判断的 facts 字段；numeric_delta：数值字段变化达到阈值也算变化（值为 \"sign\" 表示正负号反转）；brief_strength：强度低于它的新内容只传摘要。always_full=true 永远传完整卡。",
+  "_说明": "信号注册表（docs/refactor/staged_signals_design.md 第 2 节、watchlist_selection_design.md 第 3 节）。每条 = 一个 lens：系统按 cadence 在对应运行里生成信号卡，按 compression 做信息压缩（unchanged 只传一行 / brief 传摘要 / full 传完整卡，三档都进模型视野，压缩不决定是否分析）。新增信号：加一条登记 + prompts/analyzers/<名>.v1.md；字段直取型信号用 builder=fields（sources 写 security 数据里的点路径），不改循环代码。cadence：premarket / intraday / select。compression.hash_fields：参与「是否变化」判断的 facts 字段；numeric_delta：数值字段变化达到阈值也算变化（值为 \"sign\" 表示正负号反转）；brief_strength：强度低于它的新内容只传摘要。always_full=true 永远传完整卡。event=true 表示事件类信号（触发器 / 公告 / 政策），有新内容即算「信号变化」；其余信号只有方向翻转才算变化（决定盘中是否发通知，见 fw.signals.compress.change_of）。",
   "version": 1,
   "signals": [
     {"id": "market.index_trend_2m", "scope": "market", "lens": "指数两月走势", "sources": ["market/index_window.json"],
@@ -18,7 +18,7 @@
      "cadence": ["premarket", "intraday"], "analyzer": "prompts/analyzers/sector_heat.v1.md",
      "compression": {"hash_fields": ["top_in", "hot"], "brief_strength": 0.3},
      "always_full": false, "enabled": true, "version": 1},
-    {"id": "market.policy", "scope": "market", "lens": "政策 / 国家队快讯", "sources": ["news/news.json"],
+    {"id": "market.policy", "scope": "market", "event": true, "lens": "政策 / 国家队快讯", "sources": ["news/news.json"],
      "cadence": ["premarket"], "analyzer": "prompts/analyzers/policy.v1.md",
      "compression": {"hash_fields": ["items"], "brief_strength": 0.4},
      "always_full": false, "enabled": true, "version": 1},
@@ -31,7 +31,7 @@
      "compression": {"hash_fields": ["moves"], "brief_strength": 0.35},
      "always_full": false, "enabled": true, "version": 1},
 
-    {"id": "security.announcement", "scope": "security", "lens": "公告与事件", "sources": ["archives.json", "announcements_new", "announcements_3d", "announcements_today"],
+    {"id": "security.announcement", "scope": "security", "event": true, "lens": "公告与事件", "sources": ["archives.json", "announcements_new", "announcements_3d", "announcements_today"],
      "cadence": ["premarket", "intraday"], "analyzer": "prompts/analyzers/announcement.v1.md",
      "compression": {"hash_fields": ["titles"], "brief_strength": 0.45},
      "always_full": false, "enabled": true, "version": 1},
@@ -55,7 +55,7 @@
      "cadence": ["premarket"], "analyzer": "prompts/analyzers/thesis.v1.md",
      "compression": {"hash_fields": ["statuses", "stale"], "brief_strength": 0.3},
      "always_full": false, "enabled": true, "version": 1},
-    {"id": "security.trigger", "scope": "security", "lens": "规则触发器（信号属性，不是指令）", "sources": ["compute/triggers_<slot>.json"],
+    {"id": "security.trigger", "scope": "security", "event": true, "lens": "规则触发器（信号属性，不是指令）", "sources": ["compute/triggers_<slot>.json"],
      "cadence": ["intraday"], "analyzer": "prompts/analyzers/trigger.v1.md",
      "compression": {"hash_fields": ["ids"], "brief_strength": 0.5},
      "always_full": false, "enabled": true, "version": 1},

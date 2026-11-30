@@ -45,6 +45,33 @@ class CompressTest(TempEnv):
         CP.compress([c5], self.reg(always_full=True), state, trade_date="2026-11-27", run_tag="1000")
         self.assertEqual(c5["compression"], "full")
 
+    def test_change_direction_and_event(self):
+        from fw.signals import compress as CP
+        from fw.signals import lenses as LZ
+        reg = {"security.x": {"id": "security.x", "compression": {"hash_fields": ["a"], "brief_strength": 0.3}},
+               "security.e": {"id": "security.e", "event": True, "compression": {"hash_fields": ["a"], "brief_strength": 0.3}}}
+        mk = lambda lens, a, d, st=0.8: LZ.card(lens, "600000", "浦发", "t", st, d, f"a={a}", {"a": a})  # noqa: E731
+        state = {}
+        c1 = mk("security.x", 1, "neutral")
+        CP.compress([c1], reg, state, trade_date="d", run_tag="t1")
+        self.assertIsNone(c1["change"])                                   # 首次出现不算变化
+        c2 = mk("security.x", 2, "neutral")
+        CP.compress([c2], reg, state, trade_date="d", run_tag="t2")
+        self.assertIsNone(c2["change"])                                   # 内容变了但方向没变：数值刷新不算
+        c3 = mk("security.x", 3, "negative")
+        CP.compress([c3], reg, state, trade_date="d", run_tag="t3")
+        self.assertEqual(c3["change"], "方向 neutral→negative")
+        self.assertEqual(c3["prev_direction"], "neutral")
+        c4 = mk("security.x", 4, "positive", st=0.1)
+        CP.compress([c4], reg, state, trade_date="d", run_tag="t4")
+        self.assertIsNone(c4["change"])                                   # 方向翻了但强度不够（brief）不算
+        e1 = mk("security.e", "公告A", "positive")
+        CP.compress([e1], reg, state, trade_date="d", run_tag="t1")
+        self.assertEqual(e1["change"], "新事件")
+        e2 = mk("security.e", "公告A", "positive")
+        CP.compress([e2], reg, state, trade_date="d", run_tag="t2")
+        self.assertIsNone(e2["change"])                                   # 同一事件不重复算
+
     def test_sign_delta(self):
         from fw.signals import compress as CP
         reg = {"security.x": {"id": "security.x", "compression": {"hash_fields": ["a"], "numeric_delta": {"v": "sign"}, "brief_strength": 0.1}}}
@@ -74,12 +101,14 @@ class LensTest(TempEnv):
                      limits={"600000": {"max_buy_qty": 0, "max_buy_reason": "长线仓额度已满", "max_sell_qty": 100}})
         sec = {"code": "600000", "name": "浦发", "price": 10.0, "pct": 1.0, "tech": {"ma20": 9.5, "low20": 9.0, "high20": 11},
                "announcements_new": [{"title": "关于回购股份进展的公告"}], "fund_flow_5d": [{"date": "2026-11-27", "main_net": 1e7}]}
+        from fw.sources import quotes
         cards = []
-        for e in RG.load()["signals"]:
-            if e["scope"] == "market":
-                cards += LZ.BUILDERS[e["id"]](ctx, e)
-            elif e["scope"] == "security":
-                cards += LZ.BUILDERS[e["id"]](ctx, e, sec)
+        with mock.patch.object(quotes, "KLINE_CACHE_DIR", os.path.join(self.tmp, "kline")):   # 不读真实 cache/kline
+            for e in RG.load()["signals"]:
+                if e["scope"] == "market":
+                    cards += LZ.BUILDERS[e["id"]](ctx, e)
+                elif e["scope"] == "security":
+                    cards += LZ.BUILDERS[e["id"]](ctx, e, sec)
         for c in cards:
             self.assertEqual(SC.errors(c, "fw/signal_card"), [], c["lens"])
         by = {c["lens"]: c for c in cards}
@@ -146,6 +175,48 @@ class StagedDecideTest(TempEnv):
             adv = db.rows(conn, "select code, action, qty from advices")
         self.assertEqual(sorted(stages), ["decision", "verdict", "verdict"])
         self.assertIn({"code": "600410", "action": "buy", "qty": 900}, adv)
+
+    def _cards(self, change):
+        from fw.daily import DailyPack
+        from fw.signals import lenses as LZ
+        c = LZ.card("security.tech_levels", "002558", "巨人网络", "t", 0.8, "negative", "跌破 MA20", {})
+        w = LZ.card("security.tech_levels", "600410", "华胜天成", "t", 0.8, "positive", "站上 MA20", {})
+        for x in (c, w):
+            x.update(compression="full", source_hash="h", reason="r", prev_direction="positive", change=None)
+        c["change"] = change
+        w["change"] = "方向 negative→positive"                              # 观察池的变化只写日志，不触发通知
+        DailyPack(self.td).write_json("signals/cards_premarket.json", "signal_cards",
+                                      {"run_tag": "premarket", "registry_version": 1, "market": [], "securities": {"002558": [c], "600410": [w]}},
+                                      name="signals/cards_premarket", critical=False)
+
+    def _hold_only(self):
+        return [json.dumps({"type": "verdict", "verdicts": [V_("002558")]}), json.dumps({"type": "verdict", "verdicts": [V_("600410", "watch")]}),
+                json.dumps({"type": "decision", "decision": {"task": "premarket", "trade_date": self.td, "market_view": {"summary": "s"},
+                                                             "actions": [{k: v for k, v in V_("002558").items() if k != "analysis"},
+                                                                         {k: v for k, v in V_("600410", "watch").items() if k != "analysis"}],
+                                                             "notify": {"send": True}}})]
+
+    def test_notify_only_on_actions_or_signal_change(self):
+        from fw.agent import output as OUT
+        self._cards(None)
+        res, _ = self.run_decide(self._hold_only())
+        self.assertEqual(res["notify"], "未发送（无操作建议与信号变化）")   # 模型说要发也不发：没有操作建议和持仓信号变化
+        log = open(OUT.report_path(self.td), encoding="utf-8").read()
+        self.assertIn("### 本次信号", log)
+        self.assertIn("⚡[sig.600410.tech_levels]", log)                   # 日志里全部信号都写，观察池的变化也标出来
+
+    def test_notify_on_held_signal_change(self):
+        self._cards("方向 positive→negative")
+        from fw.agent import tasks
+        client = ReplayClient(self._hold_only())
+        with mock.patch.object(tasks.OUT, "notify", return_value="shadow") as nt:
+            res = tasks.decide(self.td, "premarket", client=client)
+        self.assertEqual(res["notify"], "shadow")
+        text = nt.call_args[0][1]
+        self.assertIn("信号变化：", text)
+        self.assertIn("巨人网络 支撑压力与均线位置：方向 positive→negative", text)
+        self.assertIn("操作建议：无", text)
+        self.assertNotIn("华胜天成", text)
 
     def test_verdict_revision_and_aggregate_fallback(self):
         bad = {"type": "verdict", "verdicts": [V_("002558"), V_("600410")]}           # 第一批多给了别人的结论 → 修订

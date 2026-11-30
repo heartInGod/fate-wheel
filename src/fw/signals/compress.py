@@ -53,8 +53,21 @@ def _delta_hit(facts: dict, prev: dict, rules: dict) -> str | None:
     return None
 
 
+def change_of(card: dict, entry: dict, prev: dict | None) -> str | None:
+    """「信号变化」（写日志 ⚡ 标记、决定盘中是否发通知）：只看达到完整档（full）的卡。
+    事件类（registry event=true）有新内容 → 新事件；其余 → 与上次方向不同才算（数值小幅刷新不算）。"""
+    if card.get("compression") != "full" or entry.get("always_full"):
+        return None
+    if entry.get("event"):
+        return "新事件"
+    pd = (prev or {}).get("direction")
+    if pd and pd != card.get("direction"):
+        return f"方向 {pd}→{card.get('direction')}"
+    return None
+
+
 def compress(cards: list[dict], reg: dict, state: dict, *, trade_date: str, run_tag: str) -> list[dict]:
-    """就地设置每张卡的 compression / source_hash / reason / prev_as_of，更新 state；返回审计行。"""
+    """就地设置每张卡的 compression / source_hash / reason / prev_as_of / prev_direction / change，更新 state；返回审计行。"""
     audit = []
     for card in cards:
         e = reg.get(card["lens"]) or {}
@@ -78,8 +91,11 @@ def compress(cards: list[dict], reg: dict, state: dict, *, trade_date: str, run_
             why += f"；强度 {card['strength']:.2f} {'≥' if level == 'full' else '<'} {brief_at}"
         card["compression"], card["reason"] = level, why
         card["prev_as_of"] = (prev or {}).get("as_of")
+        card["prev_direction"] = (prev or {}).get("direction")
+        card["change"] = change_of(card, e, prev)
         if level != "unchanged":
-            state[k] = {"hash": h, "as_of": card.get("as_of"), "strength": card["strength"], "trade_date": trade_date,
+            state[k] = {"hash": h, "as_of": card.get("as_of"), "strength": card["strength"], "direction": card.get("direction"),
+                        "trade_date": trade_date,
                         "run_tag": run_tag,
                         "numeric": {f: facts.get(f) for f in (comp.get("numeric_delta") or {})},
                         "before": {kk: vv for kk, vv in (prev or {}).items() if kk != "before"} or None}
