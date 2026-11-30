@@ -1,4 +1,4 @@
-/* fate-wheel 持仓看板样式。由原 dashboard.html 内联 <style> 拆出。 */
+/* fate-wheel 控制台样式（入口 web/console.html）。 */
 :root{
   --bg:#f4f6fa;--card:#fff;--ink:#1c2230;--sub:#667085;--line:#e6e9f0;--soft:#f7f8fb;
   --up:#e5484d;--down:#13a35d;--flat:#8a94a6;--accent:#3a63f3;--accent-soft:#eef2ff;--warn:#e8890c;

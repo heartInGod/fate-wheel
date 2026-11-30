@@ -14,7 +14,7 @@
   fw thesis list|check|propose ...     维护持仓定位与前提（thesis.json 只经此命令写）
 
 规则引擎与工具（收盘 flow 也会调用）：
-  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw dashboard | fw notify --file F
+  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw console | fw notify --file F
 
   fw logs [tail N|days N|path]   fw list   fw test
 """
@@ -38,7 +38,7 @@ COMMANDS = {
     "evaluate":  ("fw.engine.evaluate", "规则引擎信号的收盘评估"),
     "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
     "core":      ("fw.engine.core_value", "长线价值仓：目标价与复查（core review）"),
-    "dashboard": ("fw.dashboard", "生成看板数据 dashboard.json / dashboard.js"),
+    "console":   ("fw.console", "生成控制台数据（web/console.html 读取 data/derived/console.js）"),
     "notify":    ("fw.notify", "统一通知出口（飞书 / 微信，见 config/notify.json）"),
     # 引擎模块自带的命令行（排障 / 人工查看）
     "signals":   ("fw.engine.signals_engine", "规则引擎预览：signals --no-record / --mode premarket"),

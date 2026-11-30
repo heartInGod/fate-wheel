@@ -9,7 +9,7 @@
 | 数据分析 | 自动采集行情、资金流、公告、新闻、估值、行业景气、政策信号，多源聚合、官方优先 |
 | 盘前计划 | 每个交易日盘前给出市场判断、逐只持仓的操作区间与数量，核实持仓前提 |
 | 盘中盯盘 | 9:30–15:00 每 15 分钟扫描；只有出现新触发（规则候选、持仓日内涨跌超 ±5% 等）才调用模型，有可执行建议才提醒 |
-| 收盘复盘 | 给每条建议打分、校准次日阈值、刷新看板，模型复盘并维护经验文档 |
+| 收盘复盘 | 给每条建议打分、校准次日阈值、刷新控制台数据，模型复盘并维护经验文档 |
 | 仓位管理 | 两仓制：长线仓按估值目标价低买高卖，交易仓量化短线低频操作；组合风险预算（当前只提示不裁剪） |
 
 ## 二、架构：系统算，模型定
@@ -34,13 +34,13 @@ fw.sources  fw.collectors  data/daily   fw.compute         fw.agent.context  fw.
 main.py              统一入口（WSL 里用包装命令 fw）
 src/fw/              全部代码
   sources/  engine/  collectors.py  compute.py  daily.py  schema.py
-  llm/  agent/  flows/  store/  jobs.py  cli.py  notify.py  dashboard.py  tools/  util/
+  llm/  agent/  flows/  store/  jobs.py  cli.py  notify.py  console.py  tools/  util/
 src/tests/           单元测试（离线）
 prompts/  schemas/   决策 prompt 与 JSON Schema（schemas 由 setup/gen_schemas.py 生成）
 config/              system.json（运行模式）llm.json（模型）holidays.json（休市日）notify.json（通知渠道）
 data/                台账 portfolio/、规则参数 config/、日志 report/、数据包 daily/、fw.db（不入库）
 setup/               install.sh、systemd 单元、部署说明、微信桥接
-web/ + dashboard.html  看板
+web/                 控制台页面（console.html + app.js + style.css）
 docs/                方案、业务规则、数据接口
 ```
 
@@ -51,7 +51,7 @@ docs/                方案、业务规则、数据接口
 | premarket | 工作日 06:30（决策不早于 08:45，截止 10:00） | 同步台账 → 采集 → 计算 → 数据门 → 联网检索 → 上下文 → 决策 → 通知 |
 | premarket_watchdog | 工作日 08:40 | 当天没有盘前运行记录就补触发 |
 | intraday | 9:30–11:30、13:00–15:00 每 15 分钟 | 采集 → 触发器；有新触发才决策 |
-| close | 工作日 15:05 | 建议评估 → evaluate → calibrate → dashboard → 模型复盘 |
+| close | 工作日 15:05 | 建议评估 → evaluate → calibrate → console → 模型复盘 |
 | weekly | 本周最后一个交易日 17:00 | core review → 周报 |
 | maintenance | 每天 20:00 | 备份 fw.db、清理日志与数据包、schema 自检 |
 
@@ -65,6 +65,6 @@ fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。看板：双击根目录 `dashboard.html`（数据由 `fw dashboard` 生成）。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：双击 `web/console.html`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。

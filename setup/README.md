@@ -7,7 +7,7 @@
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| `mode` | `live`（当前）/ `shadow` | live：发通知、写 `data/report/`、调用 `fw thesis` 应用前提/定位更新、收盘跑 evaluate/calibrate/dashboard、周报跑 core review。shadow：业务日志写 `data/shadow/`、通知只记库、不写任何线上文件（用于改造后的并行验证） |
+| `mode` | `live`（当前）/ `shadow` | live：发通知、写 `data/report/`、调用 `fw thesis` 应用前提/定位更新、收盘跑 evaluate/calibrate/console、周报跑 core review。shadow：业务日志写 `data/shadow/`、通知只记库、不写任何线上文件（用于改造后的并行验证） |
 | `ledger_source` | `csv`（当前）/ `sqlite` | csv：台账以 `data/portfolio/*.csv` 为真源，每次 flow 开始自动同步进 `data/fw.db`。sqlite：改用 `fw store op add` / `account set` 录入，CSV 由 `fw store export-csv` 生成只读副本（`fw.sources.holdings` 已带钩子） |
 
 改 `mode` 后运行 `fw flows deploy`（部署 tags 随之变化）。

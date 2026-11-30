@@ -1,31 +1,31 @@
-/* fate-wheel 持仓看板逻辑。由原 dashboard.html 两段内联 <script> 拆出并合并。 */
-/* 数据由 data/derived/dashboard.js 注入 window.FW_DASHBOARD_DATA；HTTP 场景回退 fetch JSON。 */
-/* 数据由 Python 侧 main.py dashboard 聚合生成：
-   - data/derived/dashboard.js  → <script src> 注入 window.FW_DASHBOARD_DATA（双击本页即可加载）
-   - data/derived/dashboard.json → 通过 HTTP 访问时的 fetch 回退
+/* fate-wheel 控制台页面逻辑（入口 web/console.html）。 */
+/* 数据由 data/derived/console.js 注入 window.FW_CONSOLE_DATA；HTTP 场景回退 fetch JSON。 */
+/* 数据由 Python 侧 fw console 聚合生成：
+   - data/derived/console.js  → <script src> 注入 window.FW_CONSOLE_DATA（双击本页即可加载）
+   - data/derived/console.json → 通过 HTTP 访问时的 fetch 回退
    本页不内嵌任何数据。 */
 let D = null;
-async function loadDashboardData(){
-  if(window.FW_DASHBOARD_DATA){
-    D = window.FW_DASHBOARD_DATA;
+async function loadConsoleData(){
+  if(window.FW_CONSOLE_DATA){
+    D = window.FW_CONSOLE_DATA;
     return true;
   }
   try{
-    const r = await fetch('data/derived/dashboard.json', {cache:'no-store'});
+    const r = await fetch('../data/derived/console.json', {cache:'no-store'});
     if(!r.ok) throw new Error('HTTP '+r.status);
     D = await r.json();
     return true;
   }catch(e){
     document.getElementById('view').innerHTML =
-      '<div class="card empty"><b>数据加载失败</b>无法读取看板数据：'+String(e&&e.message||e)+
-      '<br>请先运行 <code>python3 main.py dashboard</code> 生成 data/derived/dashboard.js（或 dashboard.json）。</div>';
+      '<div class="card empty"><b>数据加载失败</b>无法读取控制台数据：'+String(e&&e.message||e)+
+      '<br>请先运行 <code>fw console</code> 生成 data/derived/console.js（或 console.json）。</div>';
     return false;
   }
 }
 
 (async function(){
 "use strict";
-if(!(await loadDashboardData()))return;
+if(!(await loadConsoleData()))return;
 
 /* ---------------- utils ---------------- */
 const $=s=>document.querySelector(s);
@@ -345,7 +345,7 @@ function stockView(code){
       <div class="grid two" style="margin-top:12px;align-items:start"><div>${nAll?`<div class="small muted" style="margin-bottom:4px">${sg==='trade'?'为什么没进长线 · ':''}长线准入条件 · 通过 ${nPass}/${nAll}${dt.screen_ok?' <span class="tag ok">全部满足</span>':''}</div><table class="chk"><tbody>${ck}</tbody></table>`:`<div class="small muted">为什么没进长线：${esc(dt.why||'不适用长线准入条件')}（港股 / 非个股固定归交易仓）</div>`}</div>
       <div><div class="stats" style="grid-template-columns:repeat(2,1fr)">${kv('估值分区',esc(ZN[dt.zone]||dt.zone||'-'))}${kv('目标价',isNum(dt.target)?fx(dt.target,d):'-')}${kv('距目标空间',isNum(dt.upside_pct)?`<span class="${cls(dt.upside_pct)}">${pct(dt.upside_pct,1)}</span>`:'-')}${kv('系统动作',esc(dt.action||'无'))}</div>
       ${dt.buy_block?`<div class="small" style="margin-top:8px"><b>买入限制：</b>${esc(dt.buy_block)}</div>`:''}${dt.sell_block?`<div class="small" style="margin-top:8px"><b>卖出限制：</b>${esc(dt.sell_block)}</div>`:''}</div></div></div>`})()
-    :`<div class="card"><h3>分类与归属</h3><div class="empty">core_auto.json 里没有这只标的的复查结果，运行 python3 core_value.py review 后重新生成看板。</div></div>`;
+    :`<div class="card"><h3>分类与归属</h3><div class="empty">core_auto.json 里没有这只标的的复查结果，运行 fw core review 后重新生成控制台。</div></div>`;
   const st=(l,v,c='')=>`<div class="stat"><div class="l">${l}</div><div class="v num ${c}">${v}</div></div>`;
   const ccy=s.currency==='HKD'?' HKD':'';
   const stats=(s.cand?[
@@ -395,7 +395,7 @@ function stockView(code){
 /* ---------- logs ---------- */
 const LF={kind:'all'};
 function logsView(date){
-  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>定时任务每天 8:00 盘前、交易时段每 10 分钟运行一次，结论会写入 data/report/yyyyMMdd.md，重新生成看板后显示在这里。</div>`;return}
+  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>盘前 flow 每个交易日、交易时段每 10 分钟运行一次，结论会写入 data/report/yyyyMMdd.md，重新生成控制台后显示在这里。</div>`;return}
   const day=D.logs.find(x=>x.date===date)||D.logs[0];
   const nav=D.logs.map(x=>{const n=x.sections.reduce((a,s)=>a+s.signals.length,0),sent=x.sections.filter(s=>nstat(s).startsWith('已发送')).length;
     return `<a href="#logs/${x.date}" class="${x.date===day.date?'on':''}"><span>${x.date}</span><span class="small muted">${x.sections.length} 次${sent?` · <span class="up">提醒${sent}</span>`:''}</span></a>`}).join('');
@@ -420,7 +420,7 @@ function opsView(){
   const cols=ops.length?Object.keys(ops[0]):['日期','时间','操作','名称','代码','数量','价格','备注'];
   const opHtml=ops.length?`<div class="tbl-wrap"><table><thead><tr>${cols.map(c=>`<th class="${/数量|价格|金额/.test(c)?'':'l'}">${esc(c)}</th>`).join('')}</tr></thead><tbody>${ops.map(r=>`<tr>${cols.map(c=>{const v=r[c]||'';const buy=/买|加/.test(v),sell=/卖|减|清/.test(v);
       return `<td class="${/数量|价格|金额/.test(c)?'num':'l'} ${c==='操作'?(buy?'up':sell?'down':''):''}">${esc(v)}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`
-    :`<div class="empty"><b>暂无成交记录</b>在 operations.csv 中按「日期,时间,操作,名称,代码,数量,价格,备注」每笔一行记录实际成交（如：2026-10-30,10:15,卖出,旭光电子,600353,500,21.30,减仓），重新生成看板后显示。</div>`;
+    :`<div class="empty"><b>暂无成交记录</b>在 operations.csv 中按「日期,时间,操作,名称,代码,数量,价格,备注」每笔一行记录实际成交（如：2026-10-30,10:15,卖出,旭光电子,600353,500,21.30,减仓），重新生成控制台后显示。</div>`;
   const sent=al.filter(a=>nstat(a).startsWith('已发送')).length;
   $('#view').innerHTML=`<div class="grid two section">
     <div class="card"><h3>操作建议与提醒 <span class="hint">从分析日志提取 · 共 ${al.length} 次，通知已发送 ${sent} 次</span></h3>${alHtml}</div>
@@ -433,7 +433,7 @@ function wq(w){const L=S.live['w:'+w.code],sn=w.snap||{};
   return Object.assign({price:sn.price,prev:sn.prev_close,pct:sn.pct,high:sn.high,low:sn.low,volRatio:sn.volume_ratio,amount:sn.amount_wan,time:sn.quote_time},L||{})}
 function watchView(){
   const W=D.watch||[];
-  if(!W.length){$('#view').innerHTML='<div class="card section empty"><b>还没有自选股</b>在 watchlist.csv 中按「代码,名称,行业,加入日期,来源,关注要点」每只一行，重新生成看板后显示。</div>';return}
+  if(!W.length){$('#view').innerHTML='<div class="card section empty"><b>还没有自选股</b>在 watchlist.csv 中按「代码,名称,行业,加入日期,来源,关注要点」每只一行，重新生成控制台后显示。</div>';return}
   const rel=(p,v)=>isNum(p)&&isNum(v)&&v?(p/v-1)*100:null;
   const rows=W.map(w=>{const q=wq(w),t=w.tech||{},sg=(w.signals||[])[0];
     return {w,q,t,sg,name:w.name,pct:q.pct,vr:q.volRatio,ma20:rel(q.price,t.ma20),ma60:rel(q.price,t.ma60),h20:rel(q.price,t.high20),l20:rel(q.price,t.low20),c20:t.chg20_pct,
@@ -513,7 +513,7 @@ function pbar(v,max){if(!isNum(v)||!v)return '<div class="pbar"><b></b></div>';c
   return `<div class="pbar"><b></b><i style="${v>0?`left:50%;width:${w}%;background:var(--up)`:`right:50%;width:${w}%;background:var(--down)`}"></i></div>`}
 function coreView(){
   const C=D.core;
-  if(!C){$('#view').innerHTML='<div class="card section empty"><b>还没有长线仓复查结果</b>运行 python3 core_value.py review 生成 core_auto.json 后，重新生成看板。</div>';return}
+  if(!C){$('#view').innerHTML='<div class="card section empty"><b>还没有长线仓复查结果</b>运行 fw core review 生成 core_auto.json 后，重新生成控制台。</div>';return}
   const sm=C.summary||{},P=C.policy||{},pp=P.params||{},maxp=pp.max_points||10,hl=pp.half_life_days||{};
   const kpi=(l,v,s,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v num ${c}">${v}</div><div class="s">${s}</div></div>`;
   const upInd=(P.industries||[]).filter(x=>(TIER_R[x.tier]??1)!==(TIER_R[x.tier_base]??1));
@@ -592,6 +592,6 @@ function render(soft){
 window.addEventListener('hashchange',()=>{render(false);window.scrollTo(0,0)});
 $('#btnRefresh').onclick=()=>refreshLive();
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
-$('#foot').innerHTML=`看板生成于 ${esc(D.generated_at)} · 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
+$('#foot').innerHTML=`数据生成于 ${esc(D.generated_at)} · 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
 setStatus('snap');render(false);setAuto(true);refreshLive();
 })();

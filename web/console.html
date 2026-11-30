@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>持仓看板 · fate_wheel</title>
-<link rel="stylesheet" href="web/style.css">
+<title>fate-wheel 控制台</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="topbar"><div class="wrap">
-  <div class="brand"><i></i>持仓看板</div>
+  <div class="brand"><i></i>fate-wheel 控制台</div>
   <nav class="tabs" id="tabs">
     <a href="#overview" data-tab="overview">持仓总览</a>
     <a href="#stock" data-tab="stock">个股详情</a>
@@ -30,9 +30,9 @@
 </main>
 
 
-<!-- 看板数据：dashboard.js 注入 window.FW_DASHBOARD_DATA（script 加载，file:// 下无需服务）。
+<!-- 控制台数据：console.js 注入 window.FW_CONSOLE_DATA（script 加载，file:// 下无需服务）。
      样式与逻辑已拆到 web/style.css、web/app.js。 -->
-<script src="data/derived/dashboard.js"></script>
-<script src="web/app.js"></script>
+<script src="../data/derived/console.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
   data/config/      人维护的规则与策略配置
       rules_params.json, risk_policy.json, policy_signals.json, core_sleeves.json
   data/derived/     脚本自动生成的校准 / 复查产物（可再生成）
-      rules_auto.json, core_auto.json, dashboard.json, dashboard.js
+      rules_auto.json, core_auto.json, console.json, console.js
   data/watchlist/   自选股名单
       watchlist.csv
   data/announcements/  公告档案（脚本增量维护，gitignore）；一只一个 {代码}.md

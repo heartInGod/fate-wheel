@@ -72,8 +72,8 @@
 
 - **定时任务入口**：盘前 `snapshot mode=premarket`，盘中 `snapshot mode=intraday`。单个接口失败只记入 `errors`，不影响其余数据。
 - **限速与熔断**（`src/fw/sources/_http.py`）：同一站点（同一主域的子域名共用节奏，如腾讯 gtimg.cn/qq.com）两次请求间隔 = 基础间隔 + 随机抖动（`_PACE`，腾讯 0.25+0~0.35 秒、东财 0.4+0~0.25 秒），每连续 3 次再随机停 1~3 秒；同一 host 连续 3 次被拦 / 5xx / 连不上即熔断 10 分钟（期间直接报错不发请求，到期放一个试探）。因此批量任务明显变慢：盘中快照约 2~3 分钟。
-- **本地缓存**：`quotes.kline` 每次成功拉前复权日 K 都合并写入 `cache/kline/<代码>.json`（最多 250 根）；`ops.trading_days` 当天开盘后抓过就直接用缓存；看板 `build_dashboard.py` 默认只读缓存（日 K、自选技术位 `cache/watch_tech.json`、汇率 `cache/hkd_cny.json`），`fresh=true` 才联网。
-- **商品价格**（`src/fw/sources/commodity.py`）：只在盘前 snapshot 联网拉持仓关联的品种（关联关系存 thesis.json 的 `commodities`，用 `fw thesis link 代码 品种…` 设置），结果合并写入 `cache/commodity.json`；盘中 snapshot 和看板只读这份缓存。钨精矿/APT 来自中钨在线 ctia.com.cn 的「钨制品价格走势」日评（WordPress REST，交易日约 14:00 发布，正文句子解析+离群过滤）；国内期货用新浪日 K（不含当天）+ hq.sinajs.cn 实时价补当天；外盘 OIL/CL/NG 用新浪外盘日 K；BDI 用东财 `RPT_INDUSTRY_INDEX`（去掉同值占位条）。100ppi 生意社有 JS cookie 反爬、chinatungsten 新闻页 10-19 起停更，均未采用。
+- **本地缓存**：`quotes.kline` 每次成功拉前复权日 K 都合并写入 `cache/kline/<代码>.json`（最多 250 根）；`ops.trading_days` 当天开盘后抓过就直接用缓存；控制台 `fw.console` 默认只读缓存（日 K、自选技术位 `cache/watch_tech.json`、汇率 `cache/hkd_cny.json`），`fresh=true` 才联网。
+- **商品价格**（`src/fw/sources/commodity.py`）：只在盘前 snapshot 联网拉持仓关联的品种（关联关系存 thesis.json 的 `commodities`，用 `fw thesis link 代码 品种…` 设置），结果合并写入 `cache/commodity.json`；盘中 snapshot 和控制台只读这份缓存。钨精矿/APT 来自中钨在线 ctia.com.cn 的「钨制品价格走势」日评（WordPress REST，交易日约 14:00 发布，正文句子解析+离群过滤）；国内期货用新浪日 K（不含当天）+ hq.sinajs.cn 实时价补当天；外盘 OIL/CL/NG 用新浪外盘日 K；BDI 用东财 `RPT_INDUSTRY_INDEX`（去掉同值占位条）。100ppi 生意社有 JS cookie 反爬、chinatungsten 新闻页 10-19 起停更，均未采用。
 - **官方优先**：公告 A股走巨潮资讯、港股走港交所披露易，失败时自动回退东方财富。
 - **自动回退**：东方财富对高频请求会临时封 IP（断开连接），`fund_flow_realtime` / `fund_flow_daily` / `sector_flow` 失败时自动改用新浪财经；脚本对东方财富强制每次请求间隔 0.4 秒。
 - **单位**：资金类为元（`connect_flow` 为万元），涨跌幅/占比为 %，市值为亿元。
@@ -88,10 +88,10 @@
 - 腾讯旧日 K 路径 `fqkline` 自 2026-11-06 被 WAF 拦截（返回 501），`kline` 改用新路径 `newfqkline`（依次尝试 ifzq.gtimg.cn、web.ifzq、proxy.finance.qq.com），全部失败或熔断中则回退东财 `push2his.eastmoney.com/api/qt/stock/kline/get`（须带 `end` 参数）。两源前复权算法相同，120 日实测 A股/ETF/港股逐根一致。`evaluate.py` 的日线也走 `kline`。
 - 以上均为非官方公开网页接口，可能随网站改版失效；失效时 `errors` 会报出，需要修脚本。
 
-## 持仓看板
+## 控制台（web/console.html）
 
-- 生成：`fw dashboard`（默认读 `cache/snapshot_latest.json`；加 `fresh=true` 先重跑一次盘中 snapshot）。输出数据文件 `data/derived/dashboard.json` 及同内容的 `data/derived/dashboard.js`（均含持仓隐私、已 gitignore）。前端根目录 `dashboard.html` 优先用 `<script src>` 加载 JS，双击 `file://` 即可打开、无需后台服务；仅当 JS 缺失且通过 HTTP 访问时回退 fetch JSON。
-- 定时任务写完日志后会自动刷新看板。
+- 生成：`fw console`（默认读 `cache/snapshot_latest.json`；加 `fresh=true` 先重跑一次盘中 snapshot）。输出数据文件 `data/derived/console.json` 及同内容的 `data/derived/console.js`（均含持仓隐私、已 gitignore）。前端根目录 `web/console.html` 优先用 `<script src>` 加载 JS，双击 `file://` 即可打开、无需后台服务；仅当 JS 缺失且通过 HTTP 访问时回退 fetch JSON。
+- 收盘 flow 每天自动刷新一次数据；手动刷新用 `fw console`。
 - 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 分析日志 / 操作日志。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
 
@@ -146,7 +146,7 @@ available(今天) = shares(今天) − locked(今天)
 
 港股历史日只有日 K（报告标 ≈）；A 股历史日用 5 分钟 K（约 6 个交易日内）。每天运行会刷新近 8 个交易日的 T+1/T+3/T+5。
 
-调度（live 模式，见 `src/fw/flows/deployments.py`）：收盘 flow `close`（工作日 15:05）依次运行 `evaluate` → `calibrate` → `dashboard`，再由模型做复盘（`review` 任务，读当天决策、评估结果与经验文档 `data/experience/current.md`）；周报 flow `weekly`（本周最后一个交易日 17:00）运行 `core review` 更新 `core_auto.json` 并出周报；盘前 flow 通过 `signals_engine.premarket_levels` 的 `core` 段读取长线仓分区。worker 掉线错过的时点恢复后会补跑，过截止时间的由守卫跳过。
+调度（live 模式，见 `src/fw/flows/deployments.py`）：收盘 flow `close`（工作日 15:05）依次运行 `evaluate` → `calibrate` → `console`，再由模型做复盘（`review` 任务，读当天决策、评估结果与经验文档 `data/experience/current.md`）；周报 flow `weekly`（本周最后一个交易日 17:00）运行 `core review` 更新 `core_auto.json` 并出周报；盘前 flow 通过 `signals_engine.premarket_levels` 的 `core` 段读取长线仓分区。worker 掉线错过的时点恢复后会补跑，过截止时间的由守卫跳过。
 
 ```bash
 fw signals --no-record                     # 看当前快照会出哪些候选（不记录）
@@ -174,7 +174,7 @@ fw test                                   # 全部离线单元测试
 - **👀自选突破 `watch_break`**：现价突破 20 日高点，涨幅 2%~7%，量比 ≥ 1.5，处在日内高位（≥ 0.7），还没到涨停。
 - 建议数量：可用资金 × 3%，单笔不超过 1 万元，按整手取整（688 最少 200 股）。不足一手时按最小单位给出，并在 flags 里注明超出建议金额。
 - 每个时点最多出 3 条自选信号，按优先级和得分排序；超出的标为 `capped`，不落库、不推送（会出现在 suppressed 列表里），下个时点仍满足条件时重新参与排序。
-- 收盘评估按买入方向打分（和加仓一样）；看板“自选股”页签展示行情、技术位、近 10 天自选信号和近 30 天公告。
+- 收盘评估按买入方向打分（和加仓一样）；控制台“自选股”页签展示行情、技术位、近 10 天自选信号和近 30 天公告。
 
 ## 大盘脉搏（国家队护盘迹象，只作背景）
 
@@ -188,7 +188,7 @@ fw test                                   # 全部离线单元测试
 | 快照 `market_pulse` / `policy_news` | 两种模式都写。盘中：量比到当前时刻，快讯取近 35 分钟（读 3 页）；盘前：量比 = 上一交易日全天，快讯取上一交易日 15:00 以来（读 25 页），另加 `market_pulse.shares` |
 | `rules_params.json` 的 `market_pulse` 段 | 阈值和开关 |
 | `signals_engine.classify_pulse()` | 输出 `market_pulse`：level / label / reasons / hs300_ratio / group_ratios / 份额字段 / 前 5 条政策快讯。盘中引擎和盘前 `--mode premarket` 都会输出 |
-| 看板“大盘脉搏”卡片 | 概览右栏：等级、5 个分组量比条（≥3 红、≥2 橙）、份额日变化（盘中取最近一次盘前快照）、政策快讯 |
+| 控制台“大盘脉搏”卡片 | 概览右栏：等级、5 个分组量比条（≥3 红、≥2 橙）、份额日变化（盘中取最近一次盘前快照）、政策快讯 |
 
 等级口径（量能和份额各判一次，取较高的）：
 

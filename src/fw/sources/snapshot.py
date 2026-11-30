@@ -232,7 +232,7 @@ def _watch(errors, mode, held):
 
 
 def _cache(out, mode):
-    """缓存最近一次 snapshot（供 build_dashboard.py 使用），失败不影响返回。"""
+    """缓存最近一次 snapshot（供 fw.console 使用），失败不影响返回。"""
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         text = json.dumps(out, ensure_ascii=False, default=str)
