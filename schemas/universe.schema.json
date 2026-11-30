@@ -1,0 +1,126 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/universe/v1",
+ "title": "universe",
+ "description": "全市场 A 股列表（all_a_shares）与基础过滤结果（screen_base）",
+ "type": "object",
+ "required": [
+  "source",
+  "stale",
+  "rows"
+ ],
+ "properties": {
+  "source": {
+   "type": "string"
+  },
+  "stale": {
+   "type": "boolean"
+  },
+  "as_of": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "snapshot": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "count": {
+   "type": "integer"
+  },
+  "rows": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "code",
+     "name"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+     },
+     "name": {
+      "type": "string"
+     },
+     "price": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "turnover_rate": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "amount": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "float_mv": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "total_mv": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "pe_ttm": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "pb": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "industry": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "rejected": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "rules": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "errors": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

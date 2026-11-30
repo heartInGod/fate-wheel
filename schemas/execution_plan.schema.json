@@ -1,0 +1,350 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/execution_plan/v1",
+ "title": "execution_plan",
+ "description": "执行计划：台账（data/portfolio/holding_horizon.json）与每日快照（compute/execution_plan.json，带由成交推导的状态与进度）",
+ "type": "object",
+ "required": [
+  "plans"
+ ],
+ "properties": {
+  "as_of": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "updated_at": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "plans": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "code",
+     "sleeve",
+     "horizon_months",
+     "status",
+     "entry",
+     "exit",
+     "t_pair",
+     "plan_version"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sleeve": {
+      "enum": [
+       "core",
+       "trade"
+      ]
+     },
+     "horizon_months": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
+     },
+     "start_date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "horizon_end_date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "expected_return_pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "target_position_yuan": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "source": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "enum": [
+       "planning",
+       "building",
+       "holding",
+       "exiting",
+       "closed"
+      ]
+     },
+     "entry": {
+      "type": "object",
+      "required": [
+       "tranches"
+      ],
+      "properties": {
+       "average_cost": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "filled_yuan": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "filled_pct": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "tranches": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "id",
+          "status"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "target_yuan": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "zone": {
+           "type": [
+            "array",
+            "null"
+           ],
+           "items": {
+            "type": "number"
+           },
+           "minItems": 2,
+           "maxItems": 2
+          },
+          "trigger": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "at_return_pct": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "sell_pct": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "date": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "qty": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "price": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "status": {
+           "enum": [
+            "pending",
+            "filled",
+            "partial",
+            "paused",
+            "skipped"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "t_pair": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "rule": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "max_frac": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "last_done": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     },
+     "exit": {
+      "type": "object",
+      "required": [
+       "tranches"
+      ],
+      "properties": {
+       "trigger": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "tranches": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "id",
+          "status"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "target_yuan": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "zone": {
+           "type": [
+            "array",
+            "null"
+           ],
+           "items": {
+            "type": "number"
+           },
+           "minItems": 2,
+           "maxItems": 2
+          },
+          "trigger": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "at_return_pct": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "sell_pct": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "date": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "qty": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "price": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "status": {
+           "enum": [
+            "pending",
+            "filled",
+            "partial",
+            "paused",
+            "skipped"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "plan_version": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "last_review": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "closed_reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "array",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "sleeves": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ }
+}

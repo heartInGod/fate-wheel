@@ -1,0 +1,10 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/connect_flow/v1",
+ "title": "connect_flow",
+ "description": "沪深港通（南向）资金",
+ "type": "object",
+ "properties": {
+  "connect": {}
+ }
+}

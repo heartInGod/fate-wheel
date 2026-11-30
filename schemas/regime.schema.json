@@ -1,0 +1,31 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/regime/v1",
+ "title": "regime",
+ "description": "市场状态：宽度分档、动态阈值档位、国家队脉搏分级（只给档位与证据，不给动作）",
+ "type": "object",
+ "required": [
+  "market_regime",
+  "pulse"
+ ],
+ "properties": {
+  "market_regime": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "pulse": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "auto": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ }
+}

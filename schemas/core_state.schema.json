@@ -1,0 +1,182 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/core_state/v1",
+ "title": "core_state",
+ "description": "长线仓状态：分区、目标价、成本约束、证据 flags、硬上限 limits、提示 advisory；没有 action 字段",
+ "type": "object",
+ "required": [
+  "items",
+  "summary"
+ ],
+ "properties": {
+  "enabled": {
+   "type": "boolean"
+  },
+  "health": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "summary": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "items": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "code",
+     "zone",
+     "flags",
+     "limits",
+     "advisory"
+    ],
+    "not": {
+     "anyOf": [
+      {
+       "required": [
+        "action"
+       ]
+      },
+      {
+       "required": [
+        "qty"
+       ]
+      }
+     ]
+    },
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sleeve": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "held": {
+      "type": "boolean"
+     },
+     "zone": {
+      "type": "string"
+     },
+     "target": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "upside_pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "price": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "cost": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "breakeven": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "pnl_pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "weight_pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "target_weight_pct": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "gap_to_target_yuan": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "flags": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "id",
+        "detail"
+       ],
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "detail": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "limits": {
+      "type": "object",
+      "required": [
+       "max_buy_qty",
+       "max_sell_qty"
+      ],
+      "properties": {
+       "max_buy_qty": {
+        "type": "number",
+        "minimum": 0
+       },
+       "max_buy_reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "max_sell_qty": {
+        "type": "number",
+        "minimum": 0
+       }
+      }
+     },
+     "advisory": {
+      "type": "object"
+     },
+     "system_lean": {
+      "type": [
+       "object",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

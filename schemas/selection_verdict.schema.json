@@ -1,0 +1,121 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/selection_verdict/v1",
+ "title": "selection_verdict",
+ "description": "选股逐只结论：drill=需要下钻资金/公告/资料后再定（只在初筛阶段用）",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "code",
+  "decision",
+  "reason"
+ ],
+ "properties": {
+  "code": {
+   "type": "string",
+   "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+  },
+  "name": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "decision": {
+   "enum": [
+    "select",
+    "reject",
+    "watch",
+    "drill"
+   ]
+  },
+  "sleeve": {
+   "enum": [
+    "core",
+    "trade",
+    null
+   ]
+  },
+  "horizon_months": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "minimum": 1,
+   "maximum": 12
+  },
+  "expected_return_pct": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "entry_zone": {
+   "type": [
+    "array",
+    "null"
+   ],
+   "items": {
+    "type": "number"
+   },
+   "minItems": 2,
+   "maxItems": 2
+  },
+  "plan_seed": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "target_position_yuan": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "entry_tranches": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4
+    },
+    "t_pair_enabled": {
+     "type": "boolean"
+    },
+    "exit_tranches": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3
+    }
+   }
+  },
+  "confidence": {
+   "enum": [
+    "low",
+    "medium",
+    "high",
+    null
+   ]
+  },
+  "reason": {
+   "type": "string",
+   "maxLength": 300
+  },
+  "evidence": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 12
+  },
+  "risk_flags": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "maxItems": 6
+  }
+ }
+}

@@ -1,0 +1,28 @@
+{
+  "_说明": "周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数据可得性 / 规模过滤，控制候选规模，不判断哪只值得买。pools：用户自定义的行业 / 概念 / 补充代码，补充代码跳过 screen 直接进入候选（已持仓的不进观察池）。selection：观察池只数与两仓分配、LLM 分批参数。",
+  "version": 1,
+  "screen": {
+    "exclude_st": true,
+    "exclude_bj": true,
+    "min_listing_days": 60,
+    "min_total_mv_yi": 30,
+    "min_amount_wan": 5000,
+    "max_return_20d_pct": 50,
+    "require_trading": true
+  },
+  "pools": {
+    "industries": [],
+    "concepts": [],
+    "codes": []
+  },
+  "selection": {
+    "watch_size": 20,
+    "sleeve_slots": {"core": 10, "trade": 10},
+    "min_per_sleeve": 5,
+    "screen_batch": 150,
+    "verdict_batch": 15,
+    "max_drill": 120,
+    "llm_concurrency": 4,
+    "kline_count": 130
+  }
+}

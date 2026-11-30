@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 import os as _os, sys as _sys
-_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path.insert(0, _root)
-_sys.path.insert(0, _os.path.join(_root, "common"))
-from paths import setup_sys_path as _ssp; _ssp()
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # src/
 import copy
 import json
 import unittest
 from unittest.mock import patch, mock_open
-import portfolio_risk as p
+from fw.engine import portfolio_risk as p
 
 
 class PortfolioRiskTests(unittest.TestCase):

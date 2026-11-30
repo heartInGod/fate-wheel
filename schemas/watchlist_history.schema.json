@@ -1,0 +1,64 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/watchlist_history/v1",
+ "title": "watchlist_history",
+ "description": "一次周度选股的完整留痕：候选、逐只结论、入选/淘汰、两仓额度",
+ "type": "object",
+ "required": [
+  "select_date",
+  "trade_date",
+  "universe",
+  "selected",
+  "verdicts"
+ ],
+ "properties": {
+  "select_date": {
+   "type": "string"
+  },
+  "trade_date": {
+   "type": "string"
+  },
+  "universe": {
+   "type": "object"
+  },
+  "candidates": {
+   "type": "integer"
+  },
+  "drilled": {
+   "type": "integer"
+  },
+  "verdicts": {
+   "type": "array"
+  },
+  "selected": {
+   "type": "array"
+  },
+  "removed": {
+   "type": "array"
+  },
+  "kept_out": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "sleeves": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "summary": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "llm": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ }
+}

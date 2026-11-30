@@ -1,0 +1,57 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/levels/v1",
+ "title": "levels",
+ "description": "持仓与自选的价位、阈值、可卖数量、买入空间（事实与上限）",
+ "type": "object",
+ "required": [
+  "levels"
+ ],
+ "properties": {
+  "levels": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "code",
+     "price"
+    ],
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "price": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "supports": {
+      "type": "array"
+     },
+     "resistances": {
+      "type": "array"
+     }
+    }
+   }
+  },
+  "watch_levels": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "portfolio": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "cash_room_yuan": {
+   "type": [
+    "number",
+    "null"
+   ]
+  }
+ }
+}

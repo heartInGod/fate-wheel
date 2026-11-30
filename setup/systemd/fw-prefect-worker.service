@@ -1,0 +1,23 @@
+[Unit]
+Description=fate-wheel Prefect worker (pool fw-local, process)
+After=fw-prefect-server.service
+Requires=fw-prefect-server.service
+
+[Service]
+Type=simple
+User=fox
+WorkingDirectory=/home/fox/projects/fate-wheel
+Environment=PREFECT_HOME=/home/fox/.fate-wheel/prefect
+Environment=PREFECT_API_URL=http://127.0.0.1:4200/api
+Environment=TZ=Asia/Shanghai
+# lark-cli（飞书通知）、uv 在 ~/.local/bin；mcode 在 ~/.minimax-code/bin
+Environment=PATH=/home/fox/.local/bin:/home/fox/.minimax-code/bin:/usr/local/bin:/usr/bin:/bin
+# API Key 等放在这里（权限 600），也会被 fw.llm.config 自动读取
+EnvironmentFile=-/home/fox/.config/fate-wheel/env
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do curl -sf http://127.0.0.1:4200/api/health >/dev/null && exit 0; sleep 2; done; exit 1'
+ExecStart=/home/fox/projects/fate-wheel/.venv/bin/prefect worker start --pool fw-local --type process
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

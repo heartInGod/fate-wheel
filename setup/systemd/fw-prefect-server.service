@@ -1,0 +1,17 @@
+[Unit]
+Description=fate-wheel Prefect server (127.0.0.1:4200, SQLite)
+After=network-online.target
+
+[Service]
+Type=simple
+User=fox
+WorkingDirectory=/home/fox/projects/fate-wheel
+Environment=PREFECT_HOME=/home/fox/.fate-wheel/prefect
+Environment=PREFECT_SERVER_ANALYTICS_ENABLED=false
+Environment=PREFECT_UI_URL=http://127.0.0.1:4200
+ExecStart=/home/fox/projects/fate-wheel/.venv/bin/prefect server start --host 127.0.0.1 --port 4200
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

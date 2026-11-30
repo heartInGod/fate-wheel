@@ -1,0 +1,193 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/security_daily/v1",
+ "title": "security_daily",
+ "description": "单标的数据包：行情、持仓、技术位、资金、两融、公告、新闻、前提",
+ "type": "object",
+ "required": [
+  "code",
+  "name",
+  "held",
+  "quote"
+ ],
+ "properties": {
+  "code": {
+   "type": "string"
+  },
+  "name": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "market": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "kind": {
+   "enum": [
+    "stock",
+    "etf",
+    "qdii_etf",
+    "hk_stock",
+    null
+   ]
+  },
+  "held": {
+   "type": "boolean"
+  },
+  "is_watch": {
+   "type": "boolean"
+  },
+  "quote": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "price": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "prev_close": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "pct": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "quote_time": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "premium_pct": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "iopv": {
+     "type": [
+      "number",
+      "null"
+     ]
+    }
+   }
+  },
+  "holding": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "shares": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "available": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "cost": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "stance": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "base_date": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "locked_today": {
+     "type": [
+      "number",
+      "null"
+     ]
+    }
+   }
+  },
+  "tech": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "fund_flow_5d": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "margin_3d": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "fund_flow_today": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "announcements_new": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "announcements_3d": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "announcements_today": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "news": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "thesis": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "commodity": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

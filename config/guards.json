@@ -1,0 +1,18 @@
+{
+  "_说明": "flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，deadline_guard 按序执行 calendar → trade_date → window → dedup → precondition，任一不通过即跳过并把每项结果写进 job_runs.summary。calendar：trading_day / last_trading_day_of_week / saturday / any_day（saturday 看运行日，其余看业务日期）。trade_date：run_day（运行日）/ prev_trading_day（运行日之前最近一个交易日）。window.deadline：HH:MM 或 HH:MM+1（次日），盘中 slot+5m；base=run_day 时以运行日计算截止，默认以业务日期计算。late_after：计划时间之后多少分钟算延迟（盘中 slot+2m）。dedup：per_day / per_slot / per_week / none（已完成的同类运行）。precondition：前置条件列表，名字前加 ? 表示只记录不拦截。force：force=true 时放行的校验项（未列出的仍执行）。未登记的 flow 用 _default。改完运行 fw test；deadline_guard 启动时校验本文件，写错直接报错（不静默放行）。",
+  "version": 1,
+  "_default": {"calendar": "any_day", "trade_date": "run_day", "window": {"deadline": "23:59"}, "dedup": "none", "precondition": [], "force": ["calendar", "window", "dedup"]},
+  "premarket": {"calendar": "trading_day", "trade_date": "run_day", "window": {"deadline": "10:00", "late_after_min": 10},
+                "dedup": "per_day", "precondition": ["ledger_ready"], "force": ["calendar", "window", "dedup"]},
+  "premarket_watchdog": {"calendar": "trading_day", "trade_date": "run_day", "window": {"deadline": "09:20"},
+                         "dedup": "none", "precondition": ["no_premarket_today"], "force": ["calendar", "window", "precondition"]},
+  "intraday": {"calendar": "trading_day", "trade_date": "run_day", "window": {"deadline": "slot+5m", "late_after": "slot+2m"},
+               "dedup": "per_slot", "precondition": ["?premarket_pack_ready"], "force": ["calendar", "window", "dedup"]},
+  "close": {"calendar": "trading_day", "trade_date": "run_day", "window": {"deadline": "06:00+1", "late_after_min": 10},
+            "dedup": "per_day", "precondition": [], "force": ["calendar", "window", "dedup"]},
+  "weekly": {"calendar": "last_trading_day_of_week", "trade_date": "run_day", "window": {"deadline": "06:00+1", "late_after_min": 10},
+             "dedup": "per_week", "precondition": ["?plans_ready"], "force": ["calendar", "window", "dedup"]},
+  "stock_selection": {"calendar": "saturday", "trade_date": "prev_trading_day", "window": {"deadline": "23:59", "base": "run_day", "late_after_min": 30},
+                      "dedup": "per_week", "precondition": ["prev_day_closed", "?prev_pack_ready"], "force": ["calendar", "window", "dedup"]},
+  "maintenance": {"calendar": "any_day", "trade_date": "run_day", "window": {"deadline": "23:59"}, "dedup": "none", "precondition": [], "force": []}
+}

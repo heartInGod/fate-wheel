@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 import os as _os, sys as _sys
-_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path.insert(0, _root)
-_sys.path.insert(0, _os.path.join(_root, "common"))
-from paths import setup_sys_path as _ssp; _ssp()
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # src/
 """长线风控集成回归；全部模拟输入，不联网、不修改业务数据。"""
 import copy
 import datetime
@@ -13,9 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import core_value as cv
-import signal_store as st
-import signals_engine as se
+from fw.engine import core_value as cv
+from fw.engine import signal_store as st
+from fw.engine import signals_engine as se
 
 
 class RiskIntegration(unittest.TestCase):
@@ -99,7 +96,8 @@ class RiskIntegration(unittest.TestCase):
     def test_loader_preserves_stale_and_registry(self):
         root = os.path.join(cv.ROOT, "backups", "risk_validation")
         os.makedirs(root, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=root) as tmp, patch.object(cv, "ROOT", tmp):
+        with tempfile.TemporaryDirectory(dir=root) as tmp, \
+                patch.object(cv, "data_path", lambda name: os.path.join(tmp, name)):
             path = os.path.join(tmp, "core_auto.json")
             with open(path, "w") as f:
                 json.dump(self.core, f)

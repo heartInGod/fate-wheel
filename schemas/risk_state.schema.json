@@ -1,0 +1,27 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/risk_state/v1",
+ "title": "risk_state",
+ "description": "组合风险：情景损失、预算占用、可买容量（一期只作提示，不进入硬上限）",
+ "type": "object",
+ "required": [
+  "portfolio_risk"
+ ],
+ "properties": {
+  "portfolio_risk": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "advisory_only": {
+   "type": "boolean"
+  },
+  "core_risk": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

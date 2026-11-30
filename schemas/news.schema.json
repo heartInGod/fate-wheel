@@ -1,0 +1,31 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/news/v1",
+ "title": "news",
+ "description": "快讯（新浪 7x24）与政策/国家队快讯；正文另渲染为 news/flash.md、news/policy.md",
+ "type": "object",
+ "required": [
+  "flash",
+  "policy"
+ ],
+ "properties": {
+  "since": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "flash": {
+   "type": [
+    "array",
+    "null"
+   ]
+  },
+  "policy": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

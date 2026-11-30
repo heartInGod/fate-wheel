@@ -1,0 +1,64 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/decision_context/v1",
+ "title": "decision_context",
+ "description": "给 LLM 的决策上下文包（结构化）；context_*.md 为同内容的压缩 Markdown",
+ "type": "object",
+ "required": [
+  "task",
+  "trade_date",
+  "run",
+  "blocks",
+  "limits"
+ ],
+ "properties": {
+  "task": {
+   "type": "string"
+  },
+  "trade_date": {
+   "type": "string"
+  },
+  "slot": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "run": {
+   "type": "object",
+   "required": [
+    "degraded"
+   ],
+   "properties": {
+    "degraded": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "late": {
+     "type": "boolean"
+    },
+    "as_of": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   }
+  },
+  "blocks": {
+   "type": "object"
+  },
+  "limits": {
+   "type": "object",
+   "description": "按代码给出 max_buy_qty / max_sell_qty / advisory / lot / 涨跌停"
+  },
+  "evidence_index": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  }
+ }
+}

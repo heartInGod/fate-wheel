@@ -1,26 +1,33 @@
 # AGENTS.md · fate-wheel
 
-给 AI Agent 的项目约定。业务规则见 `intraday_rules.md`，数据接口见 `DATA_SOURCES.md`，
-定时任务见 `setup/minimax/README.md`。本文件只放「怎么做」的硬约定。
+给 AI Agent（人工开会话维护本项目时）的硬约定。系统设计见 `docs/refactor/agent_system_design.md`，
+业务规则见 `docs/rules.md`，数据接口见 `docs/data_sources.md`，部署与运维见 `setup/README.md`。
 
 ## 运行环境
 
-- 项目代码与数据在 WSL：`/home/fox/projects/fate-wheel`；Windows 侧映射 `W:\home\fox\projects\fate-wheel`。
-- 所有 `python3 main.py ...` 命令经 WSL 执行：`wsl.exe -e bash -lc 'cd /home/fox/projects/fate-wheel && <命令>'`。
-  `wsl.exe` 开头的 `Failed to translate ...` 是噪音，不影响结果。
+- 项目在 WSL：`/home/fox/projects/fate-wheel`；Windows 侧映射 `W:\home\fox\projects\fate-wheel`。
+- 命令一律用包装命令 `fw <子命令>`（= 项目 `.venv` 下的 `python main.py <子命令>`，由 `setup/install.sh` 安装到 `~/.local/bin/fw`；同时装有等价的 `fate-wheel`）。服务启停与控制台：`fate-wheel start|stop|view`。
+- 后台由 Prefect 调度：systemd 服务 `fw-prefect-server`、`fw-prefect-worker`；状态看 `fw ctl status` 或 http://127.0.0.1:4200。
+- Windows 侧调用 WSL：`wsl.exe -e bash -lc '<命令>'`；开头的 `Failed to translate ...` 是噪音。复杂命令先写成脚本文件再执行。
 - 文件读写用相对工作目录的**相对路径**（`data/report/x.md`）；`W:\...` 绝对路径会被工具拒绝。
 
-## 通知
+## 代码结构
 
-- 统一走 `python3 main.py notify`，渠道在 `config/notify.json`（当前 `feishu`，lark-cli 机器人私聊）。
-- **只发总结正文，不发文件**：不要把 `data/report/*.md` 或任何报告作为附件发出；直接用 `lark-cli im +messages-send --file` 发文件同样禁止。
-  注意区分：`python3 main.py notify --file cache/notify_msg.txt` 里的 `--file` 是**从文件读消息正文**，不是发附件，可以正常用。
-  报告写进项目文件，通知里只留结论、关键数字和操作建议。
-- 发送失败不反复重试，在当天日志注明「通知未发送（原因）」，其余任务照常完成。
+- 全部代码在 `src/fw/` 包内，模块之间用 `from fw.xxx import ...`；不要新增 `src/` 下的顶层目录或裸模块导入。
+- flow 只做编排（`src/fw/flows/`），业务逻辑放在普通函数里（collectors / compute / agent / jobs），可脱离 Prefect 测试。
+- JSON Schema 定义在 `setup/gen_schemas.py`，改后运行 `python3 setup/gen_schemas.py` 重新生成 `schemas/`（生成结果入 git）。
+- 改代码后跑 `fw test`；改了 flow 或部署参数后运行 `fw flows deploy` 重新注册。
+- 版本管理用 git：无用代码直接删除，不保留注释掉的旧实现或兼容层。
 
 ## 数据与文件约束
 
-- 日志 `data/report/yyyyMMdd.md` **只追加**，不改已有内容。
-- 禁止修改：`data/portfolio/holdings.csv`、`account.csv`、`operations.csv`、`thesis.json`（只能经 `thesis.py` 写）、
-  `rules_params.json`、`data/config/*`、`intraday_rules.md`、`rules_auto.json`（由 calibrate.py 生成）、所有 `.py` 及 `datasources/`。
+- 台账真源 `data/portfolio/holdings.csv`、`account.csv`、`operations.csv`：只经 `fw record-op` 或人工修改；`thesis.json` 只经 `fw thesis ...` 写。
+- 人维护的规则参数：`data/config/*`（含 `rules_params.json`）——Agent 不改；`data/derived/rules_auto.json`、`core_auto.json` 由 `calibrate` / `core review` 生成，不手改。
+- 业务日志 `data/report/yyyyMMdd.md` **只追加**，不改已有内容。
 - 缺口指标不臆造：接口不可用时写明「接口不可用」，不要填猜测值。
+- 密钥只放 `~/.config/fate-wheel/env`（权限 600），不进项目、不进日志、不在对话里输出。
+
+## 通知
+
+- 统一走 `fw notify`，渠道在 `config/notify.json`（当前 `feishu`）。**只发总结正文，不发文件附件**。
+- 发送失败不反复重试，在日志注明「通知未发送（原因）」。

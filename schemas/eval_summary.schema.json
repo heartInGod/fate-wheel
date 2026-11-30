@@ -1,0 +1,16 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/eval_summary/v1",
+ "title": "eval_summary",
+ "description": "上一交易日评估摘要与分信号胜率",
+ "type": "object",
+ "properties": {
+  "date": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "summary": {}
+ }
+}

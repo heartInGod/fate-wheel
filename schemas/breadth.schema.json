@@ -1,0 +1,45 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/breadth/v1",
+ "title": "breadth",
+ "description": "大盘资金面：宽度、涨跌停、成交额及分位、主力资金、两融余额、外盘（market_flow.collect）",
+ "type": "object",
+ "properties": {
+  "breadth": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "turnover": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "main_flow": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "margin": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "external": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "errors": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

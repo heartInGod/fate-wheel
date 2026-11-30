@@ -1,33 +1,27 @@
 #!/usr/bin/env python3
-"""fate-wheel 统一入口。
+"""fate-wheel 统一入口：python3 main.py <命令> [参数...]（WSL 里用包装命令 `fw <命令>`）。
 
-所有功能以子命令形式调用，项目根目录下只需这一个脚本：
+服务（也可用 `fate-wheel <命令>`）：
+  fw start                             启动服务（Prefect server + worker）；已在运行则重启
+  fw stop                              关闭服务
+  fw view [--no-refresh]               打开控制台 web/console.html（默认先用本地缓存刷新数据）
 
-  python3 main.py <命令> [原脚本的参数...]
+后台系统（Prefect 编排，设计见 docs/refactor/agent_system_design.md）：
+  fw ctl status                        今天跑得怎样（flow 运行、通知、LLM 用量、Prefect 部署与 worker）
+  fw ctl run premarket [--date D] [--force] [--no-llm] [--local]
+  fw ctl decisions [--date D]          当天决策与校验结果
+  fw step compute --date D             单步排障（overnight/archives/main/compute/gate/context/research/decide/intraday/review）
+  fw store status|import|reconcile|export-csv|backup
+  fw flows deploy                      注册/更新 Prefect 部署
 
-例如（等价于重构前的 `python3 xxx.py ...`）：
+台账录入：
+  fw record-op 买入 600353 500 19.80   记一笔成交到 operations.csv
+  fw thesis list|check|propose ...     维护持仓定位与前提（thesis.json 只经此命令写）
 
-  python3 main.py fetch snapshot mode=intraday       数据快照
-  python3 main.py signals --no-record                预览候选信号
-  python3 main.py core review                        长线仓复查
-  python3 main.py etf --help                         ETF 估值
-  python3 main.py calibrate show                     查看当前阈值
-  python3 main.py evaluate --date 20261110           指定日复盘
-  python3 main.py thesis list                        查看持仓前提
-  python3 main.py dashboard                          刷新看板
-  python3 main.py catchup --dry-run                  补齐漏跑时段
+规则引擎与工具（收盘 flow 也会调用）：
+  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw console | fw notify --file F
 
-  python3 main.py list            列出全部命令
-  python3 main.py test            运行全部单元测试
-
-子命令通过 runpy 以 __main__ 方式加载对应脚本，脚本原有入口逻辑零改动；
-数据路径由 src/common/paths.py 统一提供，与脚本所在目录无关。
-
-根目录只保留本入口脚本；其余模块按职责位于 src/{common,core,engine,agent,datasources,research}/，
-测试位于 src/tests/，前端资源位于 web/。
-数据文件归档校验：python3 main.py datamul check
-经验文档（data/experience/）：python3 main.py experience list|current|path|cleanup
-大盘资金面（宽度/成交额/主力/两融/外盘）：python3 main.py market|market raw|market refresh
+  fw logs [tail N|days N|path]   fw list   fw test
 """
 import os
 import runpy
@@ -35,54 +29,44 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "src")
-# paths.py 已收进 src/common/，先让它可被找到；import 时它会自动 setup_sys_path()
-sys.path.insert(0, os.path.join(SRC, "common"))
-sys.path.insert(0, SRC)
-sys.path.insert(0, ROOT)
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
 
-from paths import setup_sys_path
-
-setup_sys_path()
-
-# 子命令 -> (相对项目根的脚本路径, 说明)
+# 命令 -> (模块, 说明)
 COMMANDS = {
-    # 核心计算 / 估值 / 风控
-    "signals":     ("src/core/signals_engine.py",  "盘中规则引擎：算候选信号"),
-    "core":        ("src/core/core_value.py",      "长线价值仓：目标价与复查"),
-    "etf":         ("src/core/etf_value.py",       "ETF 指数估值法"),
-    "industry":    ("src/core/industry_heat.py",   "行业景气分"),
-    "policy":      ("src/core/policy_signal.py",   "政策信号分"),
-    "risk-core":   ("src/core/risk_core.py",       "风险核心"),
-    "risk-exp":    ("src/core/risk_experiment.py", "风险实验"),
-    "portfolio":   ("src/core/portfolio_risk.py",  "组合风险（影子模式）"),
-    # 评估 / 校准 / 记录
-    "calibrate":   ("src/engine/calibrate.py",     "动态阈值校准"),
-    "evaluate":    ("src/engine/evaluate.py",      "收盘建议评估"),
-    "record":      ("src/engine/record_signal.py", "信号采纳/否决/发送记录"),
-    "record-op":   ("src/engine/record_op.py",     "实际成交记录"),
-    # 数据获取 / 归档工具
-    "fetch":       ("src/datasources/fetch_data.py", "统一数据获取入口"),
-    "datamul":     ("src/common/datamul.py",        "数据归档路径解析与校验"),
-    "experience":  ("src/common/experience_store.py", "经验文档路径与30天滚动清理"),
-    "market":      ("src/agent/market_cli.py",       "大盘资金面：市场级指标采集与宽度分档"),
-    # 持仓前提
-    "thesis":      ("src/core/thesis_cli.py",       "维护持仓定位前提"),
-    # Agent 定时任务辅助
-    "catchup":     ("src/agent/catchup.py",        "补齐错过的分析时段"),
-    "snapshot":    ("src/agent/collect_snapshot.py", "计划时点行情快照归档"),
-    "premarket":   ("src/agent/premarket_brief.py", "盘前简报"),
-    "notify":      ("src/agent/notify.py",           "统一通知出口（微信/飞书，配置可切换）"),
-    "dashboard":   ("src/agent/build_dashboard.py", "生成看板数据 dashboard.json / dashboard.js"),
+    "start":     ("fw.service", "启动服务（Prefect server + worker）；已在运行则重启"),
+    "stop":      ("fw.service", "关闭服务"),
+    "view":      ("fw.service", "打开控制台 web/console.html"),
+    "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
+    "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
+    "flows":     ("fw.cli", "Prefect 部署：deploy"),
+    "step":      ("fw.cli", "单步排障：overnight / archives / main / compute / gate / context / research / decide / intraday / review"),
+    "record-op": ("fw.tools.record_op", "记一笔实际成交到 operations.csv"),
+    "thesis":    ("fw.tools.thesis_cli", "维护持仓定位与前提（thesis.json）"),
+    "evaluate":  ("fw.engine.evaluate", "规则引擎信号的收盘评估"),
+    "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
+    "core":      ("fw.engine.core_value", "长线价值仓：目标价与复查（core review）"),
+    "console":   ("fw.console", "生成控制台数据（web/console.html 读取 data/derived/console.js）"),
+    "notify":    ("fw.notify", "统一通知出口（飞书 / 微信，见 config/notify.json）"),
+    # 引擎模块自带的命令行（排障 / 人工查看）
+    "signals":   ("fw.engine.signals_engine", "规则引擎预览：signals --no-record / --mode premarket"),
+    "etf":       ("fw.engine.etf_value", "ETF 指数估值法"),
+    "industry":  ("fw.engine.industry_heat", "行业景气分排名"),
+    "policy":    ("fw.engine.policy_signal", "政策信号分（policy [日期] / check）"),
+    "risk-core": ("fw.engine.risk_core", "长线风险契约与建议台账"),
+    "portfolio": ("fw.engine.portfolio_risk", "组合风险情景与预算"),
+    "experience": ("fw.util.experience_store", "经验文档路径与 30 天滚动清理"),
+    "datamul":   ("fw.util.datamul", "数据文件归档路径解析与校验"),
 }
+FW_CLI = "fw.cli"
+FULL_ARGV = {FW_CLI, "fw.service"}   # 这些模块按第一个参数分派子命令，要收到命令名本身
 
 
 def show_logs(args):
     """查询系统运行日志 logs/YYYY-MM-DD/ops.log（技术侧：耗时/阶段/异常）。"""
     import glob
-    import logroll
-    days = 90
-    tail = None
-    i = 0
+    from fw.util import logroll
+    days, tail, i = 90, None, 0
     while i < len(args):
         a = args[i]
         if a == "path":
@@ -95,11 +79,7 @@ def show_logs(args):
         elif a.isdigit():
             tail = int(a)
         i += 1
-
-    files = [f for f in glob.glob(os.path.join(logroll.SYS_LOGS, "*", "ops.log"))
-             if os.path.isfile(f)]
-    files.sort()
-    files = files[-days:]
+    files = sorted(f for f in glob.glob(os.path.join(logroll.SYS_LOGS, "*", "ops.log")) if os.path.isfile(f))[-days:]
     if not files:
         print("暂无系统日志（logs/*/ops.log）。运行任意命令后自动生成。")
         return 0
@@ -110,9 +90,7 @@ def show_logs(args):
         try:
             with open(f, encoding="utf-8") as fh:
                 lines = fh.readlines()
-            if tail is not None:
-                lines = lines[-tail:]
-            sys.stdout.writelines(lines)
+            sys.stdout.writelines(lines[-tail:] if tail is not None else lines)
         except OSError as e:
             print(f"读取失败: {e}", file=sys.stderr)
     return 0
@@ -124,7 +102,6 @@ def show_help():
     width = max(len(k) for k in COMMANDS)
     for name, (_, desc) in COMMANDS.items():
         print(f"  {name:<{width}}  {desc}")
-    print("  " + "-" * (width + 2 + len("说明")))
     print(f"  {'logs':<{width}}  查询系统运行日志（logs path|tail N|days N）")
     print(f"  {'list':<{width}}  列出全部命令")
     print(f"  {'test':<{width}}  运行全部单元测试")
@@ -133,9 +110,7 @@ def show_help():
 def run_tests():
     import glob
     import unittest
-
-    suite = unittest.TestSuite()
-    loader = unittest.TestLoader()
+    suite, loader = unittest.TestSuite(), unittest.TestLoader()
     test_dir = os.path.join(SRC, "tests")
     sys.path.insert(0, test_dir)
     for path in sorted(glob.glob(os.path.join(test_dir, "test_*.py"))):
@@ -149,20 +124,13 @@ def run_tests():
 
 
 def _run_logged(cmd, args, fn):
-    """执行命令并写系统运行日志：开始/结束/耗时/退出码，异常带 traceback。
-
-    目标脚本常直接 sys.exit(code)，这里捕获 SystemExit 取出退出码；其他未捕获异常
-    记录 ERROR + traceback 后向上抛（由 logroll 的 excepthook 再兜底落盘）。
-    """
+    """执行命令并写系统运行日志：开始/结束/耗时/退出码，异常带 traceback。"""
     import time
-    import logroll
-
+    from fw.util import logroll
     logroll.ops_start()
     log = logroll.logger("cmd")
-    desc = " ".join(str(a) for a in args[:6])
-    log.info("BEGIN %s %s", cmd, desc, extra={"file_only": True})
-    t0 = time.time()
-    rc = 0
+    log.info("BEGIN %s %s", cmd, " ".join(str(a) for a in args[:6]), extra={"file_only": True})
+    t0, rc = time.time(), 0
     try:
         result = fn()
         if isinstance(result, int):
@@ -170,49 +138,37 @@ def _run_logged(cmd, args, fn):
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     except BaseException as e:
-        log.error("ERROR %s 未捕获异常: %s: %s", cmd, type(e).__name__, e,
-                  exc_info=True, extra={"file_only": True})
+        log.error("ERROR %s 未捕获异常: %s: %s", cmd, type(e).__name__, e, exc_info=True, extra={"file_only": True})
         logroll.ops_flush()
         raise
     finally:
-        log.info("END %s rc=%s elapsed=%.3fs", cmd, rc, time.time() - t0,
-                 extra={"file_only": True})
+        log.info("END %s rc=%s elapsed=%.3fs", cmd, rc, time.time() - t0, extra={"file_only": True})
         logroll.ops_flush()
     return rc
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] in ("-h", "--help", "help"):
+    if not argv or argv[0] in ("-h", "--help", "help", "list"):
         show_help()
         return 0
-
     cmd = argv[0]
-    if cmd == "list":
-        show_help()
-        return 0
     if cmd == "logs":
         return show_logs(argv[1:])
     if cmd == "test":
-        # 测试自身会拉起各模块，也记一条命令日志，但不展开内部阶段
-        return _run_logged("test", argv[1:], lambda: run_tests())
+        return _run_logged("test", argv[1:], run_tests)
     if cmd not in COMMANDS:
         print(f"未知命令: {cmd}\n", file=sys.stderr)
         show_help()
         return 2
+    mod, _ = COMMANDS[cmd]
 
-    rel_path, _ = COMMANDS[cmd]
-    target = os.path.join(ROOT, rel_path)
-    if not os.path.exists(target):
-        print(f"脚本不存在: {rel_path}", file=sys.stderr)
-        return 2
-
-    # 把参数原样交给目标脚本：sys.argv[0] 设为目标脚本，其余为子命令参数
     def _exec():
         saved = sys.argv
         try:
-            sys.argv = [target] + argv[1:]
-            runpy.run_path(target, run_name="__main__")
+            # fw.cli / fw.service 共用一个入口：把命令名（store/ctl/… 或 start/stop/view）一并传下去
+            sys.argv = [mod] + (argv if mod in FULL_ARGV else argv[1:])
+            runpy.run_module(mod, run_name="__main__", alter_sys=True)
             return 0
         finally:
             sys.argv = saved

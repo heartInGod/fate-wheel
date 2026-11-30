@@ -1,0 +1,70 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/selection_final/v1",
+ "title": "selection_final",
+ "description": "选股定稿：两仓各自的入选名单（按优先级排序）",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "summary",
+  "core",
+  "trade"
+ ],
+ "properties": {
+  "summary": {
+   "type": "string",
+   "maxLength": 1200
+  },
+  "core": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "code",
+     "reason"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 200
+     }
+    }
+   },
+   "maxItems": 30
+  },
+  "trade": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "code",
+     "reason"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 200
+     }
+    }
+   },
+   "maxItems": 30
+  },
+  "log_markdown": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "maxLength": 6000
+  }
+ }
+}

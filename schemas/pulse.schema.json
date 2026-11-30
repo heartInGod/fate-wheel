@@ -1,0 +1,21 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/pulse/v1",
+ "title": "pulse",
+ "description": "宽基 ETF 量比（国家队迹象）+ 沪市宽基 ETF 份额净申购",
+ "type": "object",
+ "properties": {
+  "pulse": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "shares": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ }
+}
