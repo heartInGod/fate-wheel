@@ -67,7 +67,7 @@ def build_context(task: str):
     def fn(ctx, r) -> dict:
         from fw.agent import context
         return context.build(ctx.trade_date, task, ctx.slot, late=ctx.late, research=r.get("research_digest"),
-                             job_run_id=ctx.run_id)
+                             job_run_id=ctx.run_id, monitor=ctx.params.get("monitor"))
     return fn
 
 
@@ -111,6 +111,12 @@ def compute_intraday(ctx, r) -> dict:
 def evaluate_advices(ctx, r) -> dict:
     from fw import jobs
     return jobs.evaluate_advices(ctx.trade_date, "15:05")
+
+
+def monitor_eval(ctx, r) -> dict:
+    """回填当天盯盘事件之后 30 分钟 / 收盘的涨跌（校准 config/monitor.json 阈值用）。"""
+    from fw import monitor
+    return monitor.evaluate(ctx.trade_date)
 
 
 def legacy_close(ctx, r) -> dict:
@@ -179,6 +185,7 @@ INTRADAY = [
 CLOSE = [
     StepSpec("collect_intraday", collect_intraday("15:05"), timeout_s=420, retries=1, delays=(20,), net=True),
     StepSpec("evaluate_advices", evaluate_advices, timeout_s=600, depends_on=("collect_intraday",)),
+    StepSpec("monitor_eval", monitor_eval, timeout_s=300, optional=True),
     StepSpec("legacy_close", legacy_close, timeout_s=3600, depends_on=("evaluate_advices",)),
     StepSpec("build_review_context", build_review_context("review"), timeout_s=300, depends_on=("legacy_close",)),
 ]

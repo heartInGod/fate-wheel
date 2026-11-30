@@ -71,7 +71,9 @@ def _plan_lines(code, plan, ev) -> list[str]:
     return lines
 
 
-def build(trade_date, task="premarket", slot=None, late=False, research=None, job_run_id=None) -> dict:
+def build(trade_date, task="premarket", slot=None, late=False, research=None, job_run_id=None, monitor=None) -> dict:
+    """monitor：盘中分析带走的盯盘事件（fw.monitor.Monitor.take_for_run 的载荷），写进大盘段与逐股段。"""
+    from fw import monitor as MON
     from fw import plans as PL
     from fw.signals import build as SB
     from fw.signals import render as SR
@@ -99,7 +101,12 @@ def build(trade_date, task="premarket", slot=None, late=False, research=None, jo
          ]
     if late:
         M.append("- ⚠ 本次运行晚于计划时间（延迟），已用最新数据重算")
-    M += ["- 降级/缺失数据：" + ("、".join(degraded) if degraded else "无"), "", "## 大盘信号"]
+    M += ["- 降级/缺失数据：" + ("、".join(degraded) if degraded else "无"), ""]
+    mon_md, mon_by_code, mon_keys = MON.context_lines(monitor if intraday else None)
+    if mon_md:
+        M += mon_md + [""]
+        ev |= mon_keys
+    M.append("## 大盘信号")
     idx = "、".join(f"{i.get('name')} {_n(i.get('price'))}({_p(i.get('pct'))})" for i in snap.get("indices") or [])
     M.append(f"- 指数：{idx or '-'}")
     M += SR.cards_md(cards["market"])
@@ -171,9 +178,13 @@ def build(trade_date, task="premarket", slot=None, late=False, research=None, jo
         S.append("- 信号：")
         S += SR.cards_md(cards["securities"][code])
         ev |= SR.evidence_keys(cards["securities"][code])
+        if mon_by_code.get(code):
+            S.append("- 盯盘（自上次分析以来）：")
+            S += mon_by_code[code]
         stocks[code] = {"md": "\n".join(S) + "\n", "name": meta.get("name"), "role": meta["role"], "held": meta["held"],
                         "sleeve": sleeve if sleeve in ("core", "trade") else None,
-                        "evidence": sorted(SR.evidence_keys(cards["securities"][code]))}
+                        "evidence": sorted(SR.evidence_keys(cards["securities"][code])
+                                           | {k for k in mon_keys if k.startswith(f"mon.{code}.")})}
         order.append(code)
 
     # ---------------- 附加（盘前）
@@ -214,7 +225,8 @@ def build(trade_date, task="premarket", slot=None, late=False, research=None, jo
 
     md = market_md + "\n" + account_md + "\n## 逐股\n\n" + "\n".join(stocks[c]["md"] for c in order) + "\n" + extras_md + "\n" + constraints_md
     doc = {"task": task, "trade_date": pack.trade_date, "slot": slot,
-           "run": {"degraded": degraded, "late": bool(late), "as_of": snap.get("generated_at")},
+           "run": {"degraded": degraded, "late": bool(late), "as_of": snap.get("generated_at"),
+                   "monitor": {"trigger": (monitor or {}).get("trigger"), "events": len((monitor or {}).get("events") or [])} if monitor else None},
            "blocks": {"market_md": market_md, "account_md": account_md, "extras_md": extras_md, "constraints_md": constraints_md,
                       "stocks": stocks, "order": order, "sleeves": sv, "cards_stats": cards["stats"],
                       "research": [it["id"] for it in (research or {}).get("items") or [] if it.get("status") == "ok"]},

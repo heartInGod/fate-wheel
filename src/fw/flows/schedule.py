@@ -14,8 +14,7 @@ from dataclasses import dataclass
 
 TZ_NAME = "Asia/Shanghai"
 
-INTRADAY_CRONS = ("30,45 9 * * 1-5", "0,15,30,45 10 * * 1-5", "0,15,30 11 * * 1-5", "0,15,30,45 13,14 * * 1-5",
-                  "0 15 * * 1-5")
+INTRADAY_CRONS = ("30 9 * * 1-5", "0,30 10,11,13,14 * * 1-5", "0 15 * * 1-5")   # 每 30 分钟兜底；其余由盯盘信号插入
 
 
 @dataclass(frozen=True)
@@ -38,7 +37,7 @@ JOBS = {j.name: j for j in [
             3 * 3600, 12600, "fw.flows.flows:run_premarket"),
     JobSpec("premarket_watchdog", ("40 8 * * 1-5",), "开盘前兜底：今天没有盘前运行记录就补触发",
             300, 2400, "fw.flows.flows:run_watchdog"),
-    JobSpec("intraday", INTRADAY_CRONS, "盘中 17 个时点：快照 → 触发器（信号属性）→ 每个时点逐股 verdict + 全局决策",
+    JobSpec("intraday", INTRADAY_CRONS, "盘中 10 个固定时点（每 30 分钟）+ 盯盘信号插入：快照 → 触发器（信号属性）→ 逐股 verdict + 全局决策",
             840, 300, "fw.flows.flows:run_intraday"),
     JobSpec("close", ("5 15 * * 1-5",), "收盘：快照 → 评估 →（live）旧评估/校准 → 复盘",
             3 * 3600, 15 * 3600, "fw.flows.flows:run_close"),

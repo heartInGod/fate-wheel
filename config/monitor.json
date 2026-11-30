@@ -1,0 +1,27 @@
+{
+  "_说明": "实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每 interval_s 秒采样持仓 + 自选的行情与主力资金，规则成立（连续 confirm 次）后插入一次盘中分析（trigger=signal）。人维护；改完下一次采样生效（不用重启后台）。规则里可单独写 confirm 覆盖 policy.confirm（大盘两条 5 分钟采样一次，默认 1）。阈值：pct 为百分点，yuan 为元，float_frac 为占流通市值比例，wvr 为窗口量比，intensity 为主力净额 / 成交额，atr_k 为 ATR20% 的倍数。trigger=false 的规则只记录并带进下一次分析，不单独拉起分析。",
+  "version": 1,
+  "enabled": true,
+  "interval_s": 60,
+  "market_interval_s": 300,
+  "sample_windows": [["09:30", "11:30"], ["13:00", "15:00"]],
+  "trigger_windows": [["09:31", "11:28"], ["13:01", "14:55"]],
+  "policy": {"min_gap_min": 10, "merge_before_min": 5, "max_per_day": 12, "confirm": 2, "cooldown_min": 30},
+  "indices": {"sh000001": "上证指数", "sz399006": "创业板指"},
+  "rules": {
+    "accumulation":      {"enabled": true, "trigger": true,  "side": "buy",  "scope": "all",  "window_min": 15, "min_yuan": 5000000, "float_frac": 0.0002, "intensity": 0.25, "max_abs_ret_pct": 0.8, "max_day_pct": 5.0},
+    "volume_ignition":   {"enabled": true, "trigger": true,  "side": "buy",  "scope": "all",  "window_min": 5, "wvr": 3.0, "min_ret_pct": 1.0, "limit_gap_pct": 1.0},
+    "breakout":          {"enabled": true, "trigger": true,  "side": "buy",  "scope": "all",  "window_min": 5, "margin_pct": 0.2, "wvr": 1.5},
+    "support_rebound":   {"enabled": true, "trigger": true,  "side": "buy",  "scope": "all",  "window_min": 10, "near_above_pct": 0.5, "near_below_pct": 2.0, "rebound_pct": 1.2},
+    "persistent_inflow": {"enabled": true, "trigger": false, "side": "buy",  "scope": "all",  "window_min": 20, "up_frac": 0.7, "min_yuan": 10000000, "float_frac": 0.0004},
+    "breakdown":         {"enabled": true, "trigger": true,  "side": "sell", "scope": "held", "window_min": 5, "margin_pct": 0.2, "wvr": 1.5},
+    "distribution":      {"enabled": true, "trigger": true,  "side": "sell", "scope": "held", "window_min": 15, "min_yuan": 5000000, "float_frac": 0.0002, "intensity": 0.25},
+    "plunge":            {"enabled": true, "trigger": true,  "side": "sell", "scope": "held", "window_min": 5, "min_drop_pct": 1.5, "atr_k": 0.6},
+    "drift":             {"enabled": true, "trigger": true,  "side": "both", "scope": "all",  "held_pct": 2.5, "watch_pct": 3.5, "atr_k": 1.0},
+    "limit_near":        {"enabled": true, "trigger": true,  "side": "both", "scope": "all",  "gap_pct": 1.5},
+    "index_speed":       {"enabled": true, "trigger": true,  "side": "both", "scope": "market", "window_min": 5, "pct": {"sh000001": 0.35, "sz399006": 0.7}},
+    "index_drift":       {"enabled": true, "trigger": true,  "side": "both", "scope": "market", "pct": {"sh000001": 0.8, "sz399006": 1.5}},
+    "market_flow_turn":  {"enabled": true, "trigger": true,  "side": "both", "scope": "market", "window_min": 15, "confirm": 1, "delta_yi": 60, "flip_min_yi": 30},
+    "breadth_shift":     {"enabled": true, "trigger": true,  "side": "both", "scope": "market", "confirm": 1, "up_ratio_pp": 15}
+  }
+}

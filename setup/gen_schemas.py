@@ -178,7 +178,9 @@ S("decision_context", "给 LLM 的决策上下文包（结构化）；context_*.
     "properties": {"task": {"type": "string"}, "trade_date": {"type": "string"}, "slot": STR,
                    "run": {"type": "object", "required": ["degraded"],
                            "properties": {"degraded": {"type": "array", "items": {"type": "string"}},
-                                          "late": {"type": "boolean"}, "as_of": STR}},
+                                          "late": {"type": "boolean"}, "as_of": STR,
+                                          "monitor": {"type": ["object", "null"],
+                                                      "description": "盘中：本次带走的盯盘事件（trigger=signal 为盯盘插入的分析）"}}},
                    "blocks": {"type": "object"},
                    "limits": {"type": "object", "description": "按代码给出 max_buy_qty / max_sell_qty / advisory / lot / 涨跌停"},
                    "evidence_index": {"type": "array", "items": {"type": "string"}}}})

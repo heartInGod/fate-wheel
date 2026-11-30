@@ -33,7 +33,7 @@ class RunContext:
     slot: str | None = None       # intraday 的 HH:MM
     force: bool = False
     decide_llm: bool = True
-    trigger: str = "manual"       # cron | catchup | watchdog | manual | console
+    trigger: str = "manual"       # cron | catchup | watchdog | manual | console | signal（盯盘插入的盘中分析）
     attempt: int = 1              # 当前步骤第几次尝试（decide 重试时切备用模型）
     late: bool = False
     params: dict = field(default_factory=dict, compare=False)   # 作业专用参数（如选股的 codes / write）

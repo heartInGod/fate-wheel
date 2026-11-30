@@ -160,6 +160,11 @@ def _v_object(_doc, _tmp):
     pass
 
 
+def _v_monitor(doc, _tmp):
+    from fw import monitor
+    monitor.validate(doc)
+
+
 CONFIGS = [
     {"name": "system", "path": "config/system.json", "group": "运行配置", "title": "运行模式与路径", "check": _v_system,
      "note": "mode 等改动下次运行生效；web、daemon（线程池 / 补偿回看 / 轮询间隔）改动需重启后台（fw start）"},
@@ -169,6 +174,8 @@ CONFIGS = [
     {"name": "guards", "path": "config/guards.json", "group": "运行配置", "title": "各 flow 的守卫（日历 / 时间窗 / 去重 / 前置条件）",
      "check": _v_guards, "note": "定时时间在 src/fw/flows/schedule.py（改了要重启后台），不在这里"},
     {"name": "holidays", "path": "config/holidays.json", "group": "运行配置", "title": "休市日", "check": _v_holidays, "note": ""},
+    {"name": "monitor", "path": "config/monitor.json", "group": "运行配置", "title": "实时盯盘（采样、触发策略、各规则阈值）",
+     "check": _v_monitor, "note": "下一次采样生效，不用重启后台；说明见 docs/refactor/realtime_monitor_design.md"},
     {"name": "rules_params", "path": "data/config/rules_params.json", "group": "规则参数", "title": "规则参数（两仓比例、阈值等）",
      "check": _v_rules, "note": "两仓 budget_frac 之和不超过 1"},
     {"name": "risk_policy", "path": "data/config/risk_policy.json", "group": "规则参数", "title": "组合风险策略", "check": _v_object, "note": ""},

@@ -12,6 +12,7 @@
   fw ctl run premarket [--date D] [--force] [--no-llm] [--wait] [--local]
   fw ctl pause|resume <作业>           暂停 / 恢复定时
   fw ctl decisions [--date D]          当天决策与校验结果
+  fw monitor once|status|eval|check    实时盯盘排障（采样一次 / 今日事件 / 事后评估 / 校验 config/monitor.json）
   fw step compute --date D             单步排障（overnight/archives/main/compute/gate/context/research/decide/intraday/review）
   fw store status|holding|account|op|reconcile|import|export-csv|backup   台账在 data/fw.db（SQLite，唯一真源）
 
@@ -50,6 +51,7 @@ COMMANDS = {
     "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
     "core":      ("fw.engine.core_value", "长线价值仓：目标价与复查（core review）"),
     "notify":    ("fw.notify", "统一通知出口（飞书 / 微信，见 config/notify.json）"),
+    "monitor":   ("fw.monitor", "实时盯盘排障：once [--market] / status / eval / check（阈值在 config/monitor.json）"),
     # 引擎模块自带的命令行（排障 / 人工查看）
     "signals":   ("fw.engine.signals_engine", "规则引擎预览：signals --no-record / --mode premarket"),
     "etf":       ("fw.engine.etf_value", "ETF 指数估值法"),

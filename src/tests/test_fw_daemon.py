@@ -120,9 +120,9 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(S.next_fire(pm, t("2026-11-27T07:00")), t("2026-11-30T06:30"))     # 周五之后是周一，不是周六
         self.assertEqual(S.last_fire(pm, t("2026-11-30T07:00"), dt.timedelta(hours=24)), t("2026-11-30T06:30"))
         self.assertEqual(S.next_fire(sel, t("2026-11-30T00:00")), t("2026-12-05T10:00"))    # 周六
-        self.assertEqual(len(S.expected_fires(intra, t("2026-11-27T00:00"), t("2026-11-27T23:59"))), 18)
+        self.assertEqual(len(S.expected_fires(intra, t("2026-11-27T00:00"), t("2026-11-27T23:59"))), 10)   # 每 30 分钟
         self.assertEqual(S.expected_fires(intra, t("2026-11-28T00:00"), t("2026-11-29T23:59")), [])   # 周末没有
-        self.assertEqual(S.last_fire(intra, t("2026-11-27T10:17"), dt.timedelta(hours=1)), t("2026-11-27T10:15"))
+        self.assertEqual(S.last_fire(intra, t("2026-11-27T10:17"), dt.timedelta(hours=1)), t("2026-11-27T10:00"))
 
     def test_run_id(self):
         self.assertEqual(S.run_id_for("intraday", t("2026-11-27T10:15")), "fw-intraday-202611271015")
@@ -279,7 +279,7 @@ class DaemonTest(TempEnv):
 
         async def go():
             d = self.make()
-            await d.start(catchup=False)
+            await d.start(catchup=False, monitor=False)
             try:
                 st = {j["job"]: j for j in d.status()["jobs"]}
                 self.assertTrue(st["fb"]["paused"])

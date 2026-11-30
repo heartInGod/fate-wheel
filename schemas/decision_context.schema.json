@@ -44,6 +44,13 @@
       "string",
       "null"
      ]
+    },
+    "monitor": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "description": "盘中：本次带走的盯盘事件（trigger=signal 为盯盘插入的分析）"
     }
    }
   },

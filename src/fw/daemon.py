@@ -5,6 +5,7 @@
   - 命令队列消费：每秒读 fw.db.job_commands（fw ctl run/pause/resume、控制台触发、盘前兜底）
   - 启动补偿：上次进程留下的 running 标为 crashed；每个作业最近一个计划触发点若没有运行记录（或已崩溃）就补跑一次
   - 控制台 HTTP 服务（FastAPI + uvicorn，127.0.0.1:8765，fw.webapp）
+  - 实时盯盘（fw.monitor）：盘中每分钟采样持仓 + 自选的行情与主力资金，规则成立后插入一次盘中分析（trigger=signal）
   - 作业执行：流程编排在事件循环里，同步业务函数在本进程线程池（daemon.threads，默认 6）里执行
 
 用法：fw daemon [--port N] [--no-catchup]   （平时由 systemd 服务 fw-daemon 运行；fw web 是同一个入口）
@@ -55,6 +56,8 @@ class Daemon:
         self._bg: list[asyncio.Task] = []
         self._wake = asyncio.Event()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.monitor = None                     # fw.monitor.Monitor（盯盘循环启动后才有）
+        self._market_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------ 上下文
 
@@ -96,6 +99,7 @@ class Daemon:
         """后台启动一次运行；同名作业正在跑时返回 None。"""
         if self.busy(ctx.job):
             return None
+        ctx = self._attach_monitor(ctx)
 
         async def go():
             try:
@@ -123,8 +127,12 @@ class Daemon:
         ctx = self.make_ctx(job, "cron", sched_at)
         other = self.busy(job)
         if other:
-            sched_log(f"{job} {sched_at:%H:%M} 到点时上一个运行（{other.run_id}）还没结束，丢弃本次触发")
+            if job == "intraday" and other.trigger == "signal":
+                sched_log(f"intraday {sched_at:%H:%M} 到点时信号触发的分析（{other.run_id}）还在运行，本时点已由它覆盖")
+            else:
+                sched_log(f"{job} {sched_at:%H:%M} 到点时上一个运行（{other.run_id}）还没结束，丢弃本次触发")
             return
+        ctx = self._attach_monitor(ctx)
         self.running[job] = (asyncio.current_task(), ctx)
         try:
             await self._execute(ctx)
@@ -198,7 +206,8 @@ class Daemon:
 
     def _hb(self, **kw) -> dict:
         return {"pid": os.getpid(), "started_at": self.started_at,
-                "running": {j: c.run_id for j, (t, c) in self.running.items() if not t.done()}, **kw}
+                "running": {j: c.run_id for j, (t, c) in self.running.items() if not t.done()},
+                "monitor": self.monitor.status() if self.monitor else None, **kw}
 
     # ------------------------------------------------------------ 启动补偿
 
@@ -234,9 +243,111 @@ class Daemon:
         self.catchups = out
         return out
 
+    # ------------------------------------------------------------ 实时盯盘（fw.monitor；docs/refactor/realtime_monitor_design.md）
+
+    def _attach_monitor(self, ctx: RunContext) -> RunContext:
+        """今天的盘中分析（定时 / 补偿 / 手动 / 信号）启动时带走待处理的盯盘事件，并以此刻为下一轮偏移类规则的基准。"""
+        mon = self.monitor
+        if ctx.job != "intraday" or mon is None or not mon.trading or mon.day != C.today_str():
+            return ctx
+        if ctx.trade_date and ctx.trade_date != mon.day:
+            return ctx
+        from fw import monitor as M
+        payload, ids = mon.take_for_run(ctx.trigger, C.now())
+        if ids:
+            asyncio.ensure_future(asyncio.to_thread(M.link_events, ids, ctx.run_id))
+        return ctx.with_(params={**ctx.params, "monitor": payload})
+
+    async def _monitor_loop(self):
+        from fw import monitor as M
+        self.monitor = self.monitor or M.Monitor()
+        while True:
+            try:
+                wait = await self.monitor_tick()
+            except Exception as e:  # noqa: BLE001  盯盘出错不影响调度与作业
+                _log().error("盯盘失败：%s: %s", type(e).__name__, e)
+                wait = 60
+            await asyncio.sleep(max(1.0, wait))
+
+    async def monitor_tick(self, now: dt.datetime | None = None) -> float:
+        """一次盯盘：时段 / 交易日判断 → 采样 → 检测 → 落盘 → 判断是否插入盘中分析。返回距下一次的秒数。"""
+        from fw import monitor as M
+        mon = self.monitor
+        cfg = await asyncio.to_thread(M.load_cfg)
+        now = now or C.now()
+        if not cfg["enabled"]:
+            return 60
+        if not M.in_windows(now, cfg["sample_windows"]):
+            nxt = M.seconds_to_window(now, cfg["sample_windows"])
+            return min(nxt, 300) if nxt else 600
+        d = C.today_str(now)
+        if mon.day != d:
+            mon.start_day(await asyncio.to_thread(M.load_day, d))
+            st = mon.status()
+            sched_log(f"盯盘：{d} {'开始' if mon.trading else '不盯（非交易日）'}，标的 {st['codes']} 只"
+                      + (f"，恢复待处理事件 {st['pending']} 条" if st["pending"] else ""))
+        if not mon.trading:
+            return 600
+        if mon.universe_at is None or (now - mon.universe_at).total_seconds() >= 600:
+            mon.refresh_universe(await asyncio.to_thread(M.universe, d))
+        if (self._market_task is None or self._market_task.done()) and (
+                mon.last_market_at is None or (now - mon.last_market_at).total_seconds() >= cfg["market_interval_s"] - 5):
+            self._market_task = asyncio.ensure_future(self._monitor_market(cfg, d))
+        s = await asyncio.to_thread(M.sample, list(mon.det.secs), cfg["indices"], now, mon.flow_pref)
+        if mon.day != d:
+            return 1
+        events = mon.feed(s, cfg)
+        await asyncio.to_thread(M.save, d, s, events)
+        self._log_events(events)
+        self.maybe_signal(cfg)
+        return max(1.0, cfg["interval_s"] - (C.now() - now).total_seconds())
+
+    async def _monitor_market(self, cfg: dict, d: str):
+        from fw import monitor as M
+        try:
+            s = await asyncio.to_thread(M.sample_market)
+            if self.monitor.day != d:
+                return
+            events = self.monitor.feed(s, cfg)
+            await asyncio.to_thread(M.save, d, s, events)
+            self._log_events(events)
+            self.maybe_signal(cfg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            _log().warning("盯盘大盘采样失败：%s: %s", type(e).__name__, e)
+
+    @staticmethod
+    def _log_events(events):
+        for e in events:
+            sched_log(f"盯盘事件 {e['name']} {e['label']}（{'偏多' if e['side'] == 'buy' else '偏空'}"
+                      f"{'' if e['trigger'] else '，只记录'}）：{e['msg']}")
+
+    def maybe_signal(self, cfg: dict) -> asyncio.Task | None:
+        """有可触发的盯盘事件且策略允许 → 插入一次盘中分析（trigger=signal）。"""
+        from fw import monitor as M
+        mon = self.monitor
+        now = C.now()
+        j = self.scheduler.get_job("intraday") if self.scheduler else None
+        ok, why = M.should_fire(now, cfg, mon.pending, last_analysis_at=mon.last_analysis_at,
+                                next_fixed=S.next_fire(S.JOBS["intraday"], now), signal_runs=mon.signal_runs,
+                                busy=bool(self.busy("intraday")), paused=bool(j) and j.next_run_time is None)
+        if not ok:
+            if why != mon.last_decision and any(e.get("trigger") for e in mon.pending):
+                sched_log(f"盯盘：暂不拉起分析（{why}）")
+            mon.last_decision = why
+            return None
+        mon.last_decision = None
+        ctx = self.make_ctx("intraday", "signal", now.replace(second=0, microsecond=0))
+        ctx = ctx.with_(run_id=ctx.run_id + "-sig")
+        task = self.launch(ctx)
+        if task:
+            sched_log(f"盯盘触发盘中分析（{ctx.run_id}）：{why}")
+        return task
+
     # ------------------------------------------------------------ 启停
 
-    async def start(self, catchup: bool = True):
+    async def start(self, catchup: bool = True, monitor: bool = True):
         from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_MAX_INSTANCES, EVENT_JOB_MISSED
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
         loop = asyncio.get_running_loop()
@@ -259,11 +370,15 @@ class Daemon:
         if catchup:
             await self.catchup()
         self._bg = [asyncio.ensure_future(self._poll_loop()), asyncio.ensure_future(self._heartbeat_loop())]
+        if monitor:
+            self._bg.append(asyncio.ensure_future(self._monitor_loop()))
         _log().info("fw-daemon 已启动：pid %s，线程池 %s，作业 %s 个", os.getpid(), self.threads, len(S.JOBS))
 
     async def stop(self, grace_s: float = 10):
         for t in self._bg:
             t.cancel()
+        if self._market_task and not self._market_task.done():
+            self._market_task.cancel()
         if self.scheduler and self.scheduler.running:
             self.scheduler.shutdown(wait=False)
         tasks = [t for t, _ in self.running.values() if not t.done()]
@@ -295,7 +410,7 @@ class Daemon:
         return {"pid": os.getpid(), "started_at": self.started_at, "threads": self.threads, "threads_started": busy_threads,
                 "scheduler": bool(self.scheduler and self.scheduler.running), "jobs": jobs,
                 "recovered": {k: (len(v) if isinstance(v, list) else v) for k, v in self.recovered.items()},
-                "catchups": self.catchups}
+                "catchups": self.catchups, "monitor": self.monitor.status() if self.monitor else None}
 
 
 async def serve(host: str | None = None, port: int | None = None, catchup: bool = True):
