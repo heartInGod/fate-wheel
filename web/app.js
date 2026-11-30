@@ -306,14 +306,13 @@ function overview(){
   const recent=[];stocks.forEach(s=>(s.announcements||[]).forEach(a=>recent.push({s,a})));
   recent.sort((x,y)=>(y.a.date||'').localeCompare(x.a.date||''));
   const annHtml=recent.slice(0,12).map(({s,a})=>`<li><span class="d">${esc((a.date||'').slice(5,16))}</span><span><b style="font-weight:600">${esc(s.name)}</b> · <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a>${(a.seen||'').slice(0,10)===today&&a.date.slice(0,10)>=today?' <span class="tag new">今日</span>':''}</span></li>`).join('');
-  const sector=(arr,title)=>arr&&arr.length?`<div><div class="small muted" style="margin:4px 0">${title}</div><ul class="list">${arr.slice(0,5).map(x=>`<li><span style="flex:1">${esc(x.name)}</span><span class="num small ${cls(x.pct)}">${pct(x.pct)}</span><span class="num small ${cls(x.main_net)}" style="width:80px;text-align:right">${money(x.main_net)}</span></li>`).join('')}</ul></div>`:'';
   h+=`<div class="grid two section">
     <div class="card"><h3>近期公告 <span class="hint">来自 data/announcements/ 档案，按公告日期倒序</span></h3>${annHtml?`<ul class="list">${annHtml}</ul>`:'<div class="empty">暂无公告</div>'}</div>
     <div class="grid" style="align-content:start">
       ${pulseCard()}
       <div class="card alloc"><h3>仓位分布 <span class="hint">占总资产，按长线 / 交易仓分组</span></h3>${allocHtml}</div>
-      ${(D.sector_in.length||D.sector_out.length)?`<div class="card"><h3>板块资金 <span class="hint">快照 ${esc((D.snapshot_at||'').slice(5,16))} · 主力净额</span></h3><div class="grid" style="grid-template-columns:1fr 1fr">${sector(D.sector_in,'净流入前五')}${sector(D.sector_out,'净流出前五')}</div></div>`:''}
     </div></div>`;
+  h+=sectorFlowCard();
   if(D.snapshot_errors.length)h+=`<div class="errs">快照中有 ${D.snapshot_errors.length} 项数据获取失败：${D.snapshot_errors.map(esc).join('；')}</div>`;
   $('#view').innerHTML=h;
   document.querySelectorAll('th[data-sort]').forEach(el=>el.onclick=()=>{const k=el.dataset.sort;S.sort=S.sort.k===k?{k,asc:!S.sort.asc}:{k,asc:k==='name'};render(true)});
@@ -610,6 +609,27 @@ function coreView(){
   document.querySelectorAll('[data-cf]').forEach(el=>el.onclick=()=>{CF.f=el.dataset.cf;render(true)});
   document.querySelectorAll('th[data-csort]').forEach(el=>el.onclick=()=>{const k=el.dataset.csort;if(CF.k===k)CF.asc=!CF.asc;else{CF.k=k;CF.asc=false}render(true)});
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#stock/'+el.dataset.code});
+}
+
+/* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
+const SF_STATE_CLS={'加速流入':'up','持续流入':'up','由出转入':'up','由入转出':'down','持续流出':'down','加速流出':'down'};
+function sectorFlowCard(){
+  const F=D.sector_flows;if(!F||!(F.industries||[]).length)return '';
+  const yi=v=>isNum(v)?`<span class="${cls(v)}">${sign(v)}${v.toFixed(1)}</span>`:'-';
+  const st=s=>`<span class="tag ${SF_STATE_CLS[s]==='up'?'new':SF_STATE_CLS[s]==='down'?'ok':''}">${esc(s)}</span>`;
+  const streak=n=>n?`<span class="${n>0?'up':'down'}">${n>0?'入':'出'} ${Math.abs(n)} 日</span>`:'-';
+  const row=(x,extra)=>`<tr><td class="l">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td>${streak(x.streak)}</td>`;
+  const head=(first,more)=>`<thead><tr><th class="l">${first}</th><th>今日</th><th>近 5 日</th><th>前 5 日</th><th class="l">状态</th><th>近 20 日</th><th>连续</th>${more||''}</tr></thead>`;
+  const groups=(F.groups||[]).map(g=>row(g,`<div class="small muted">${esc((g.members||[]).join(' + '))}</div>`)+'</tr>').join('');
+  const inds=F.industries.map(x=>{const ch=isNum(x.rank5_week_ago)?x.rank5_week_ago-x.rank5:null;
+    return row(x)+`<td>${x.rank5}${ch?` <span class="small ${ch>0?'up':'down'}">${ch>0?'↑':'↓'}${Math.abs(ch)}</span>`:''}</td></tr>`}).join('');
+  const turn=(F.turning||[]);
+  return `<div class="card section"><h3>分行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日</span></h3>
+    ${turn.length?`<div class="small" style="margin:4px 0 8px">资金转向：${turn.map(esc).join('、')}</div>`:''}
+    <div class="tbl-wrap"><table>${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
+    <details class="fold"><summary>全部 ${F.industries.length} 个行业（按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
+      <div class="tbl-wrap"><table>${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
+    ${(F.errors||[]).length?`<div class="small muted">数据缺口：${F.errors.map(esc).join('；')}</div>`:''}</div>`;
 }
 
 /* ---------------- router ---------------- */

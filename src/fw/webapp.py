@@ -103,6 +103,24 @@ def _v_rules(doc, _tmp):
         raise ValueError(f"两仓 budget_frac 之和 {sum(fr):g} 超过 1")
 
 
+def _v_sector_groups(doc, _tmp):
+    gs = doc.get("groups")
+    if not isinstance(gs, list) or not gs:
+        raise ValueError("groups 应为非空列表")
+    seen = set()
+    for g in gs:
+        name = (g or {}).get("name")
+        if not name or name in seen:
+            raise ValueError(f"分组名为空或重复：{name}")
+        seen.add(name)
+        ind, con = g.get("industries"), g.get("concepts")
+        if bool(ind) == bool(con):
+            raise ValueError(f"{name}：industries 与 concepts 只能写其中一个（行业和概念成分股重叠，混加会重复计算）")
+        lst = ind or con
+        if not isinstance(lst, list) or not all(isinstance(x, str) and x for x in lst):
+            raise ValueError(f"{name}：板块名应为字符串列表")
+
+
 def _v_universe(doc, _tmp):
     sel = doc.get("selection") or {}
     for k in ("watch_size", "screen_batch", "verdict_batch", "max_drill"):
@@ -152,6 +170,8 @@ CONFIGS = [
     {"name": "core_sleeves", "path": "data/config/core_sleeves.json", "group": "规则参数", "title": "长线仓归属（core_auto 缺失时的兜底）",
      "check": _v_object, "note": ""},
     {"name": "universe", "path": "signals/universe.json", "group": "选股与信号", "title": "周度选股候选池与参数", "check": _v_universe, "note": ""},
+    {"name": "sector_groups", "path": "signals/sector_groups.json", "group": "选股与信号", "title": "分行业资金的关注分组",
+     "check": _v_sector_groups, "note": "名称须与新浪板块名一致（拼错的会在信号卡与控制台的数据缺口里列出）；下次盘前 / 盘中生效"},
     {"name": "registry", "path": "signals/registry.json", "group": "选股与信号", "title": "信号注册表", "check": _v_registry,
      "note": "新增信号要同时提供 prompts/analyzers/ 下的说明文件"},
 ]

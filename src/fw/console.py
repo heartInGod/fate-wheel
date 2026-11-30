@@ -473,9 +473,14 @@ def portfolio():
         "snapshot_at": snap.get("generated_at"), "snapshot_mode": snap.get("mode"),
         "snapshot_errors": snap.get("errors") or [], "market": snap.get("market"),
         "indices": snap.get("indices") or [], "connect_flow": snap.get("connect_flow"),
-        "sector_in": snap.get("sector_flow_in") or [], "sector_out": snap.get("sector_flow_out") or [],
+        "sector_flows": snap.get("sector_flows") or _sector_flows_fallback(),
         "stocks": stocks, "cands": load_cands(core, watch, klines), "pulse": pulse, "sleeves": load_sleeves(),
     }
+
+
+def _sector_flows_fallback():
+    from fw.sources import sector_flow as SF
+    return SF.cached_summary()
 
 
 def watch_view():

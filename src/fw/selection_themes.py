@@ -192,7 +192,13 @@ def apply(metrics: dict, rows: dict, c: dict, errors: list, today: str | None = 
                        "themes": tag(code, rows.get(code) or {}, m, fin.get(code), ind_of.get(code), trends, pol, tc, today)}
     counts = {k: sum(1 for x in extra.values() if any(t["id"] == k for t in x["themes"])) for k in THEMES}
     counts["any"] = sum(1 for x in extra.values() if x["themes"])
-    return {"extra": extra, "trends": trends, "policy": pol, "counts": counts, "cfg": tc}
+    try:
+        from fw.sources import sector_flow as SF
+        flows = SF.summary()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"分行业资金不可用：{str(e)[:100]}")
+        flows = None
+    return {"extra": extra, "trends": trends, "policy": pol, "counts": counts, "cfg": tc, "sector_flows": flows}
 
 
 def context_md(ctx: dict) -> list[str]:
@@ -208,4 +214,17 @@ def context_md(ctx: dict) -> list[str]:
             "- 强势行业（20/60/120 日中位涨幅、站上 MA60 占比综合排名）：" + ("、".join(
                 f"{k}(60日{st[k]['r60']:+}% / 120日{st[k]['r120']}% / MA60上 {st[k]['breadth_ma60']}%)" for k in tr.get("strong") or []) or "无"),
             "- 政策利好行业（按事件日期衰减）：" + ("、".join(f"{k}(+{v['pts']}，{(v.get('latest') or '')[5:]})" for k, v in pol) or "无"),
-            "- 命中数：" + "，".join(f"{THEMES[k]} {cnt.get(k, 0)}" for k in THEMES) + f"；至少命中一类 {cnt.get('any', 0)} 只", ""]
+            "- 命中数：" + "，".join(f"{THEMES[k]} {cnt.get(k, 0)}" for k in THEMES) + f"；至少命中一类 {cnt.get('any', 0)} 只", ""] + _flows_md(ctx.get("sector_flows"))
+
+
+def _flows_md(sf: dict | None) -> list[str]:
+    """分行业资金（新浪口径，行业名与上面的东财二级行业不是一套，按方向对应）：用于确认「强势行业」是否有资金跟随。"""
+    if not sf or not sf.get("industries"):
+        return []
+    from fw.sources import sector_flow as SF
+    inds = sf["industries"]
+    return (["## 分行业资金（新浪板块净流入，亿元；行业名与东财二级行业不是一套，按方向对应）"]
+            + [f"- {SF.group_line(g)}" for g in sf.get("groups") or []]
+            + ["- 近 5 日净流入前列：" + "、".join(f"{x['name']}({x['s5_yi']:+.0f})" for x in inds[:8]),
+               "- 近 5 日净流出前列：" + "、".join(f"{x['name']}({x['s5_yi']:+.0f})" for x in inds[::-1][:8]),
+               "- 资金转向：" + ("、".join(f"{x['name']}{x['state']}" for x in inds if x["state"] in ("由出转入", "由入转出")) or "无"), ""])

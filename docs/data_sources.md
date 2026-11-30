@@ -213,6 +213,18 @@ fw test                                   # 全部离线单元测试
 | 2024-02-07 | 约 3 倍 | +7.1% |
 | 平常交易日 | 约 1 倍 | ±1% |
 
+## 分行业资金变化（`src/fw/sources/sector_flow.py`）
+
+| 函数 / 文件 | 作用 |
+|---|---|
+| `realtime(kind)` | 新浪 `MoneyFlow.ssl_bkzj_bk`（fenlei=0 行业 48 个 / fenlei=1 概念约 180 个），当日各板块净流入、涨跌幅 |
+| `history(category)` | 新浪 `MoneyFlow.ssl_bkzj_zjlrqs`（bankuai=板块代码，如 `new_dzqj`），逐日净流入；缓存 `cache/sector_flow/<代码>.json`，每天只拉一次（首次全量约 1 分钟，之后约 2 秒） |
+| `summary()` / `cached_summary(ttl=600)` | 汇总全行业与关注分组：今日、近 5 日、前 5 日、近 20 日、连续天数、状态；控制台用 10 分钟缓存版 |
+| `signals/sector_groups.json` | 关注分组（电子与半导体、有色金属、金融等 12 组），名称须与新浪板块名一致，拼错的列入 errors |
+| 快照 `sector_flows` / `market/sector_flow.json` 的 `flows` | 盘前采集写入；盘中信号构建用盘前的数据兜底 |
+
+`MoneyFlow.ssl_bkzj_lsfx` 返回 Service not found，不可用。东财 push2 板块资金被 WAF 拦截，未采用。
+
 ## 大盘资金面（市场级宽度与资金，只作背景闸门）
 
 市场整体视角（区别于 `capital.py` 的个股视角、`market_pulse.py` 的护盘事件视角）。**只给信号加提醒 flag，不改信号、不改阈值**；因果叙事由模型用 WebSearch 补，脚本只给数值与证据。

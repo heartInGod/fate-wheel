@@ -185,6 +185,40 @@ def market_sector(ctx: Ctx, entry):
     return [card(lid, None, "大盘", ctx.as_of, 0.2 + len(hot) / 5, "neutral", summ, facts, raw_ref="market/sector_flow.json")]
 
 
+@lens("market.sector_flow")
+def market_sector_flow(ctx: Ctx, entry):
+    """分行业资金变化：全行业总览一张 + signals/sector_groups.json 每个关注分组一张（code=grp:<分组>）。
+    分组方向取近 5 日净流入正负（量小记 neutral），近 5 日由出转入 / 由入转出即方向翻转，算信号变化。"""
+    from fw.sources import sector_flow as SF
+    lid = entry["id"]
+    sf = ctx.snap.get("sector_flows") or {}
+    if not sf.get("industries"):
+        return [missing(lid, None, "大盘", ctx.as_of, "板块资金接口不可用" + (f"：{sf['errors'][0]}" if sf.get("errors") else ""))]
+    inds = sf["industries"]
+    when = f"{sf.get('date')}{'（盘中累计）' if sf.get('live') else ''}"
+
+    def nm(x):
+        return f"{x['name']}({x['s5_yi']:+.0f}亿)"
+    turn = [x for x in inds if x["state"] in ("由出转入", "由入转出")]
+    summ = (f"截至 {when} 近 5 日净流入前列：" + "、".join(nm(x) for x in inds[:5])
+            + "；净流出前列：" + "、".join(nm(x) for x in inds[::-1][:5])
+            + (f"；资金转向：{'、'.join(x['name'] + x['state'] for x in turn[:8])}" if turn else ""))
+    facts = {"state": "|".join(sf.get("top_in") or []) + "/" + "|".join(sf.get("top_out") or []) + "/" + "|".join(sf.get("turning") or []),
+             "date": sf.get("date"), "live": sf.get("live"), "unit": "亿元（新浪净流入口径）",
+             "industries": [{k: x.get(k) for k in ("name", "today_yi", "s5_yi", "p5_yi", "s20_yi", "streak", "state", "rank5", "rank5_week_ago")}
+                            for x in inds],
+             "gaps": sf.get("errors") or []}
+    out = [card(lid, None, "大盘", ctx.as_of, 0.3 + min(0.5, len(turn) / 10), "neutral", summ, facts, raw_ref="market/sector_flow.json")]
+    scale = max([abs(g["s5_yi"]) for g in sf.get("groups") or []] + [1])
+    for g in sf.get("groups") or []:
+        small = abs(g["s5_yi"]) < max(5.0, 0.1 * scale)
+        d = "neutral" if small else ("positive" if g["s5_yi"] > 0 else "negative")
+        gf = {"state": g["state"] if not small else "资金平淡", **{k: g.get(k) for k in ("members", "today_yi", "s5_yi", "p5_yi", "s20_yi", "streak", "daily")}}
+        out.append(card(lid, f"grp:{g['name']}", f"{g['name']}资金", ctx.as_of, 0.2 + 0.8 * abs(g["s5_yi"]) / scale, d,
+                        SF.group_line(g), gf, raw_ref="market/sector_flow.json"))
+    return out
+
+
 @lens("market.policy")
 def market_policy(ctx: Ctx, entry):
     lid = entry["id"]
