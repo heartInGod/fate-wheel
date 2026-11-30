@@ -69,6 +69,23 @@ def load_operations():
 _SEC = re.compile(r"^## +(\d{1,2}:\d{2})\s*(.*)$")
 
 
+_ACTION_LINE = re.compile(r"^- *(🟢买入|🔴卖出|🔄做T) ")   # 新系统日志（fw.agent.render）里的可执行动作行
+_NOTIFY_CN = {"sent": "已发送", "shadow": "影子期未发送", "none": ""}
+
+
+def _notify_cn(raw: str) -> str:
+    """新系统写 sent / shadow / skipped(dup) / failed:<原因>，历史日志直接写中文；统一成前端识别的中文。"""
+    s = (raw or "").strip()
+    low = s.lower()
+    if low in _NOTIFY_CN:
+        return _NOTIFY_CN[low]
+    if low.startswith("skipped"):
+        return "未发送（重复）"
+    if low.startswith("failed"):
+        return "发送失败：" + s.split(":", 1)[-1].strip()
+    return s
+
+
 def load_logs():
     """data/report/yyyyMMdd.md → 每天的原文 + 按 `## HH:MM 标题` 切分的段落；并抽取操作建议/提醒记录。"""
     days, alerts = [], []
@@ -90,14 +107,17 @@ def load_logs():
         for s in sections:
             body = "\n".join(s["lines"]).strip()
             # 兼容新旧措辞：新日志写「通知：」，历史日志写「飞书：」
-            notify = next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
-                           if re.match(r"^\s*- *(通知|飞书)[：:]", ln)), "")
+            notify = _notify_cn(next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
+                                      if re.match(r"^\s*- *(通知|飞书)[：:]", ln)), ""))
             conclusion = next((ln.split("：", 1)[-1].strip() for ln in s["lines"]
                                if re.match(r"^\s*- *结论[：:]", ln)), "")
             signals, in_adv = [], False
             for ln in s["lines"]:
                 st = ln.strip()
-                if re.match(r"^- *信号[：:]", st):
+                if _ACTION_LINE.match(st):
+                    signals.append(st[2:].strip())
+                    in_adv = False
+                elif re.match(r"^- *信号[：:]", st):
                     signals.append(st.split("：", 1)[-1].strip() if "：" in st else st[4:])
                     in_adv = False
                 elif re.match(r"^- *建议[：:]", st):
@@ -117,7 +137,9 @@ def load_logs():
             if signals:
                 alerts.append({"date": date, "time": s["time"], "title": s["title"], "kind": kind,
                                "signals": signals, "notify": notify})
+        out_secs.sort(key=lambda x: x["time"])   # 补跑的段落追加在文件末尾，展示时按时点排序（sort 稳定，同时点保持写入顺序）
         days.append({"date": date, "markdown": text, "sections": out_secs})
+    alerts.sort(key=lambda a: (a["date"], a["time"]), reverse=True)   # 操作建议：最新的在最上面
     return days, alerts
 
 

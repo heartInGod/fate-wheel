@@ -47,6 +47,7 @@ function cmBox(rows){if(!rows||!rows.length)return '';
   return `<div class="thesis"><div class="small muted" style="margin-bottom:4px">关联商品价格（盘前快照缓存）</div>${rows.map(r=>`<div class="pr"><b style="min-width:9em">${esc(r.name)}</b><span class="num">${esc(r.last)}</span><span class="small muted">${esc(r.unit)} · ${esc((r.date||'').slice(5))}</span><span style="flex:1"></span><span class="small">1日 ${pc(r.chg_1d)} · 1周 ${pc(r.chg_1w)} · 1月 ${pc(r.chg_1m)} · 30日区间 ${esc(r.lo_1m)}~${esc(r.hi_1m)}</span></div>`).join('')}</div>`}
 
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nstat=x=>(x&&(x.notify||x.feishu))||'';  // 日志段 / 提醒的通知状态（兼容旧字段 feishu）；分析日志、操作日志、个股详情共用
 const isNum=v=>typeof v==='number'&&isFinite(v);
 const cls=v=>!isNum(v)||v===0?'flat':v>0?'up':'down';
 const sign=v=>isNum(v)&&v>0?'+':'';
@@ -401,7 +402,6 @@ function logsView(date){
     return `<a href="#logs/${x.date}" class="${x.date===day.date?'on':''}"><span>${x.date}</span><span class="small muted">${x.sections.length} 次${sent?` · <span class="up">提醒${sent}</span>`:''}</span></a>`}).join('');
   const kinds=[['all','全部'],['premarket','盘前'],['intraday','盘中'],['close','收盘'],['signal','仅有信号']];
   const secs=day.sections.filter(s=>LF.kind==='all'||(LF.kind==='signal'?s.signals.length:s.kind===LF.kind));
-  const nstat=x=>(x&&(x.notify||x.feishu))||'';  // 兼容新旧字段名
   const fs=f=>!f?'':f.startsWith('已发送')?'<span class="tag new">通知已发送</span>':f.startsWith('发送失败')?'<span class="tag warn">通知发送失败</span>':'<span class="tag">未发送</span>';
   const body=secs.length?secs.map(s=>`<div class="sec kind-${s.kind}"><div class="sec-h"><span class="tm">${s.time}</span><span class="ti">${esc(s.title)}</span><span class="r">${s.signals.length?`<span class="tag warn">${s.signals.length} 条信号</span>`:''}${fs(nstat(s))}</span></div><div class="sec-b md">${md(s.body)}</div></div>`).join(''):'<div class="empty">该筛选条件下没有记录</div>';
   $('#view').innerHTML=`<div class="log-layout"><nav class="card picker">${nav}</nav><div>
