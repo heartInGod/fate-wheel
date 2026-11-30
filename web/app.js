@@ -231,7 +231,11 @@ function overview(){
     ma20:s.snap&&s.snap.tech?s.snap.tech.vs_ma20_pct:null,name:s.name}});
   const k=S.sort.k,dir=S.sort.asc?1:-1;
   const fRows=S.hf==='all'?rows:rows.filter(r=>grpOf(r.s)===S.hf);
-  fRows.sort((a,b)=>{const x=a[k],y=b[k];if(typeof x==='string')return dir*String(x).localeCompare(y,'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))});
+  const sg={core:{mv:0,day:0,pnl:0,n:0},trade:{mv:0,day:0,pnl:0,n:0}};
+  rows.forEach(r=>{const g=sg[sleeveOf(r.s)];g.mv+=r.mv||0;g.day+=r.day||0;g.pnl+=r.pnl||0;g.n++});
+  const so=r=>S.hf==='all'?(sleeveOf(r.s)==='core'?0:1):0;   // 全部视图先按仓分组，组内按所选列排序
+  const cmp=(a,b)=>{const x=a[k],y=b[k];if(typeof x==='string')return dir*String(x).localeCompare(y,'zh');return dir*((isNum(x)?x:-Infinity)-(isNum(y)?y:-Infinity))};
+  fRows.sort((a,b)=>so(a)-so(b)||cmp(a,b));
   const th=(key,label,l)=>`<th class="sortable ${l?'l':''} ${S.sort.k===key?'sorted'+(S.sort.asc?' asc':''):''}" data-sort="${key}">${label}</th>`;
   const kpi=(l,v,s,c='')=>`<div class="card kpi"><div class="l">${l}</div><div class="v num ${c}">${v}</div><div class="s">${s}</div></div>`;
   const csvNote=A.updated?`账户表 ${esc(A.updated)}：${yuan(num(A.total_assets))}`:'';
@@ -243,16 +247,25 @@ function overview(){
     ${kpi('今日盈亏',sign(T.day)+yuan(T.day),`<span class="${cls(T.day)}">${pct(T.day/(T.mv-T.day)*100)}</span>`,cls(T.day))}
     ${kpi('浮动盈亏',sign(T.pnl)+yuan(T.pnl),`<span class="${cls(T.pnl)}">${pct(T.pnl/(T.mv-T.pnl)*100)}</span>`,cls(T.pnl))}
   </div>`;
+  const frac=(D.sleeves&&D.sleeves.frac)||{};
+  const sleeveCard=key=>{const g=sg[key],m=SL[key],f=num(frac[key]),budget=isNum(f)?f*T.total:null,used=budget?g.mv/budget*100:null,room=budget!=null?budget-g.mv:null;
+    return `<div class="card sleeve s-${key}"><div class="sl-h"><span class="tag g-${key}">${m.name}</span><span class="muted small">${m.horizon}${isNum(f)?` · 额度 ${fx(f*100,0)}%`:''}</span><span class="small muted" style="margin-left:auto">${g.n} 只</span></div>
+      <div class="sl-v"><span class="num v">${yuan(g.mv)}</span><span class="small muted">占总资产 ${fx(g.mv/T.total*100,1)}%</span></div>
+      <div class="bar sl-bar"><i style="width:${Math.min(100,used||0)}%;background:${used>100?'#ef4444':m.color}"></i></div>
+      <div class="sl-f small">${budget!=null?`<span class="muted">额度 ${yuan(budget)} · 已用 ${fx(used,0)}%</span><span class="${room<0?'warn-t':''}">${room<0?'超出 '+yuan(-room)+'，只卖不买':'剩余 '+yuan(room)}</span>`:'<span class="muted">额度未配置（rules_params.json sleeves）</span>'}</div>
+      <div class="sl-f small"><span>今日 <span class="num ${cls(g.day)}">${sign(g.day)}${yuan(g.day)}</span></span><span>浮动盈亏 <span class="num ${cls(g.pnl)}">${sign(g.pnl)}${yuan(g.pnl)}</span> <span class="${cls(g.pnl)}">${pct(g.pnl/(g.mv-g.pnl)*100)}</span></span></div></div>`};
+  h+=`<div class="grid sleeves section">${sleeveCard('core')}${sleeveCard('trade')}</div>`;
   h+=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>持仓明细 <span class="hint">点击行查看个股详情；市值与盈亏已按汇率折算为人民币${S.hf!=='all'?' · 上方汇总仍按全部持仓':''}</span></h3>${grpBar(S.hf,'hf')}</div>
   <div class="tbl-wrap"><table class="hold"><thead><tr>
     ${th('name','名称',1)}<th>现价</th>${th('pct','涨跌幅')}${th('day','今日盈亏')}<th>持仓 / 可用</th><th>成本</th>
     ${th('mv','市值(¥)')}${th('w','占比')}${th('pnl','浮动盈亏')}${th('pnlPct','盈亏%')}${th('ma20','距MA20')}<th class="l">系统建议 · 当前定位</th>
-  </tr></thead><tbody>`+(fRows.length?'':`<tr><td colspan="12" class="empty">没有「${GL[S.hf]}」持仓</td></tr>`)+fRows.map(({s,q,w,ma20})=>{
-    const d=priceDigits(s);
+  </tr></thead><tbody>`+(fRows.length?'':`<tr><td colspan="12" class="empty">没有「${GL[S.hf]}」持仓</td></tr>`)+fRows.map(({s,q,w,ma20},i)=>{
+    const d=priceDigits(s),sk=sleeveOf(s),g=sg[sk];
+    const head=S.hf==='all'&&(i===0||sleeveOf(fRows[i-1].s)!==sk)?`<tr class="grp-row s-${sk}"><td class="l" colspan="12"><span class="tag g-${sk}">${SL[sk].name}</span><span class="small">${g.n} 只 · 市值 <b class="num">${yuan(g.mv)}</b> · 占总资产 ${fx(g.mv/T.total*100,1)}% · 今日 <span class="num ${cls(g.day)}">${sign(g.day)}${yuan(g.day)}</span> · 浮动盈亏 <span class="num ${cls(g.pnl)}">${sign(g.pnl)}${yuan(g.pnl)}</span></span></td></tr>`:'';
     const tags=(s.currency==='HKD'?'<span class="tag hk">港</span>':'')+(q.premium!=null&&isNum(q.premium)?`<span class="tag ${Math.abs(q.premium)>3?'warn':'etf'}" title="ETF 溢价率">溢价 ${fx(q.premium,2)}%</span>`:'')+
       ((s.snap&&s.snap.announcements_new&&s.snap.announcements_new.length)?'<span class="tag new">新公告</span>':'');
     const cr=coreRow(s.code),cv=cr&&advParts(cr.advice).verb;
-    return `<tr data-code="${s.code}">
+    return head+`<tr data-code="${s.code}">
       <td class="l name"><b>${esc(s.name)}</b><span class="code">${esc(s.key)}</span>${grpTag(grpOf(s))}${tags}</td>
       <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td>
       <td class="num ${cls(q.dayPnl)}">${sign(q.dayPnl)}${yuan(q.dayPnl)}</td>
@@ -266,8 +279,9 @@ function overview(){
 
   // allocation + news
   const palette=['#3a63f3','#7c5cf6','#0ea5e9','#14b8a6','#f59e0b','#ef4444','#ec4899','#8b5cf6','#22c55e','#64748b','#f97316','#06b6d4'];
-  const alloc=[...rows].sort((a,b)=>(b.mv||0)-(a.mv||0));
-  const allocHtml=alloc.map((r,i)=>`<div class="row"><span class="t">${esc(r.s.name)}</span><div class="track"><i style="width:${Math.max(.5,r.w||0)}%;background:${palette[i%palette.length]}"></i></div><span class="num small" style="text-align:right">${fx(r.w,1)}%</span></div>`).join('')+
+  const allocHtml=['core','trade'].map(key=>{const list=rows.filter(r=>sleeveOf(r.s)===key).sort((a,b)=>(b.mv||0)-(a.mv||0));if(!list.length)return '';
+    return `<div class="row grp"><span class="t"><span class="tag g-${key}">${SL[key].name}</span></span><div class="track"><i style="width:${Math.max(.5,sg[key].mv/T.total*100)}%;background:${SL[key].color}"></i></div><span class="num small" style="text-align:right"><b>${fx(sg[key].mv/T.total*100,1)}%</b></span></div>`+
+      list.map(r=>`<div class="row"><span class="t" style="padding-left:12px">${esc(r.s.name)}</span><div class="track"><i style="width:${Math.max(.5,r.w||0)}%;background:${SL[key].color};opacity:.55"></i></div><span class="num small" style="text-align:right">${fx(r.w,1)}%</span></div>`).join('')}).join('')+
     `<div class="row"><span class="t muted">可用资金</span><div class="track"><i style="width:${T.cash/T.total*100}%;background:#cbd5e1"></i></div><span class="num small" style="text-align:right">${fx(T.cash/T.total*100,1)}%</span></div>`;
   const recent=[];stocks.forEach(s=>(s.announcements||[]).forEach(a=>recent.push({s,a})));
   recent.sort((x,y)=>(y.a.date||'').localeCompare(x.a.date||''));
@@ -277,7 +291,7 @@ function overview(){
     <div class="card"><h3>近期公告 <span class="hint">来自 data/announcements/ 档案，按公告日期倒序</span></h3>${annHtml?`<ul class="list">${annHtml}</ul>`:'<div class="empty">暂无公告</div>'}</div>
     <div class="grid" style="align-content:start">
       ${pulseCard()}
-      <div class="card alloc"><h3>仓位分布 <span class="hint">占总资产</span></h3>${allocHtml}</div>
+      <div class="card alloc"><h3>仓位分布 <span class="hint">占总资产，按长线 / 交易仓分组</span></h3>${allocHtml}</div>
       ${(D.sector_in.length||D.sector_out.length)?`<div class="card"><h3>板块资金 <span class="hint">快照 ${esc((D.snapshot_at||'').slice(5,16))} · 主力净额</span></h3><div class="grid" style="grid-template-columns:1fr 1fr">${sector(D.sector_in,'净流入前五')}${sector(D.sector_out,'净流出前五')}</div></div>`:''}
     </div></div>`;
   if(D.snapshot_errors.length)h+=`<div class="errs">快照中有 ${D.snapshot_errors.length} 项数据获取失败：${D.snapshot_errors.map(esc).join('；')}</div>`;
@@ -475,7 +489,11 @@ const stockOf=code=>stocks.find(s=>ckey(s.code)===ckey(code));
 const detailOf=code=>{const d=D.core&&D.core.detail;if(!d)return null;const k=Object.keys(d).find(c=>ckey(c)===ckey(code));return k?d[k]:null};
 const GL={core:'长线',trade:'交易',watch:'待观察',cand:'候选'};
 const ZN={buy:'买入区',hold:'持有区',sell_half:'卖出区（卖一半）',sell_all:'清仓区',na:'无法定价'};
-function grpOf(s){if(s.cand)return 'cand';const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
+function planOf(code){const P=(D.sleeves&&D.sleeves.plans)||{};const k=Object.keys(P).find(c=>ckey(c)===ckey(code));return k?P[k]:null}
+/* 两仓归属：执行计划（holding_horizon.json）为准；没有计划的回退到长线复查分类 */
+function grpOf(s){if(s.cand)return 'cand';const pl=planOf(s.code);if(pl)return pl.sleeve;const d=detailOf(s.code);if(d)return d.group;const sl=D.core&&D.core.sleeve;if(sl){const k=Object.keys(sl).find(c=>ckey(c)===ckey(s.code));if(k)return sl[k]==='core'?'core':'trade'}return 'trade'}
+const sleeveOf=s=>grpOf(s)==='trade'?'trade':'core';   // 待观察仍计入长线仓
+const SL={core:{name:'长线仓',horizon:'6–12 个月分批兑现',color:'#3a63f3'},trade:{name:'交易仓',horizon:'3 个月内分批兑现',color:'#ea580c'}};
 const grpTag=(g,cl='')=>`<span class="tag g-${g} ${cl}">${GL[g]||g}</span>`;
 function grpBar(cur,attr){const L=attr==='sf'?allS:stocks,n={all:L.length,core:0,trade:0,watch:0,cand:0};L.forEach(s=>n[grpOf(s)]++);
   const opts=[['all','全部'],['core','长线'],['trade','交易'],['watch','待观察']].concat(attr==='sf'&&cands.length?[['cand','候选']]:[]);

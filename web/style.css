@@ -128,3 +128,16 @@ tr.held td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .errs{margin-top:10px;font-size:12px;color:#b54708;background:#fff6e5;border:1px solid #fedf89;border-radius:10px;padding:8px 12px}
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
 @media (max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.stock-layout,.log-layout{grid-template-columns:1fr}.picker{position:static;max-height:none;display:flex;overflow-x:auto}.picker a{flex:0 0 auto}.topbar .wrap{flex-wrap:wrap}.status{margin-left:0}}
+/* 两仓卡片（持仓总览） */
+.sleeves{grid-template-columns:1fr 1fr}
+.sleeve{border-top:3px solid #3a63f3}.sleeve.s-trade{border-top-color:#ea580c}
+.sleeve .sl-h{display:flex;align-items:center;gap:8px}.sleeve .sl-h .tag{margin:0}
+.sleeve .sl-v{display:flex;align-items:baseline;gap:10px;margin:8px 0 6px}.sleeve .sl-v .v{font-size:22px;font-weight:650}
+.sleeve .sl-bar{height:8px;margin:4px 0 8px}
+.sleeve .sl-f{display:flex;justify-content:space-between;gap:10px;margin-top:4px}
+.warn-t{color:#b42318;font-weight:600}
+table.hold tr.grp-row td{background:var(--soft);font-weight:500;padding-top:8px;padding-bottom:8px;cursor:default}
+table.hold tr.grp-row .tag{margin:0 10px 0 0}
+table.hold tr.grp-row.s-core td{box-shadow:inset 3px 0 0 #3a63f3}table.hold tr.grp-row.s-trade td{box-shadow:inset 3px 0 0 #ea580c}
+.alloc .row.grp{margin-top:6px}.alloc .row.grp .tag{margin:0}
+@media (max-width:760px){.sleeves{grid-template-columns:1fr}}

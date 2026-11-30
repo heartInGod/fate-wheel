@@ -436,6 +436,27 @@ def load_core():
             "industry_span": (core.get("industry") or {}).get("span"), "report": rep}
 
 
+def load_sleeves():
+    """两仓归属与额度：归属以执行计划（data/portfolio/holding_horizon.json）为准；额度比例取最近一次盘前 compute/sleeves.json，
+    缺失时读 rules_params.json 的 sleeves.*.budget_frac。市值、剩余额度由页面按实时价计算。"""
+    from fw import plans as PL
+    out = {"plans": {}, "frac": {}, "asof": None}
+    try:
+        out["plans"] = {c: {"sleeve": p.get("sleeve"), "status": p.get("status")}
+                        for c, p in (PL.load().get("plans") or {}).items() if p.get("sleeve") in ("core", "trade")}
+    except Exception:  # noqa: BLE001
+        pass
+    files = sorted(glob.glob(os.path.join(ROOT, "data", "daily", "*", "compute", "sleeves.json")))
+    if files:
+        doc = json.load(open(files[-1], encoding="utf-8"))
+        out["asof"] = doc.get("trade_date")
+        out["frac"] = {k: (doc.get("data") or {}).get(k, {}).get("budget_frac") for k in ("core", "trade")}
+    if not all(out["frac"].get(k) for k in ("core", "trade")):
+        sl = (st_params() or {}).get("sleeves") or {}
+        out["frac"] = {k: (sl.get(k) or {}).get("budget_frac") for k in ("core", "trade")}
+    return out
+
+
 def st_params():
     from fw.engine import signal_store as st
     return st.load_params()
@@ -486,7 +507,7 @@ def build(fresh=False):
         "indices": snap.get("indices") or [], "connect_flow": snap.get("connect_flow"),
         "sector_in": snap.get("sector_flow_in") or [], "sector_out": snap.get("sector_flow_out") or [],
         "stocks": stocks, "cands": load_cands(core, watch, klines), "pulse": pulse, "watch": watch, "logs": logs, "alerts": alerts, "operations": load_operations(),
-        "core": core,
+        "core": core, "sleeves": load_sleeves(),
     }
     # 同时写 JSON（机器可读）与 JS（前端 <script src> 直接加载，file:// 下无需 HTTP 服务）。
     os.makedirs(DATA_DIR, exist_ok=True)
