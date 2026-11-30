@@ -13,18 +13,20 @@ from fw import common as C
 TZ = "Asia/Shanghai"
 POOL = os.environ.get("FW_WORK_POOL", "fw-local")
 ENTRY = "src/fw/flows/flows.py"
+ENTRY_SELECTION = "src/fw/flows/selection.py"
 
 INTRADAY_CRONS = ["30,45 9 * * 1-5", "0,15,30,45 10 * * 1-5", "0,15,30 11 * * 1-5", "0,15,30,45 13,14 * * 1-5",
                   "0 15 * * 1-5"]
 
 DEPLOYMENTS = [
-    # (flow 函数名, deployment 名, cron 列表, 说明)
-    ("premarket", "premarket", ["30 6 * * 1-5"], "盘前全流程：采集 → 计算 → 数据门 → 上下文 → 08:45 决策 → 通知"),
-    ("premarket_watchdog", "premarket_watchdog", ["40 8 * * 1-5"], "开盘前兜底：今天没有盘前运行记录就补触发"),
-    ("intraday", "intraday", INTRADAY_CRONS, "盘中 17 个时点：快照 → 触发器 → 有新触发才调 LLM"),
-    ("close", "close", ["5 15 * * 1-5"], "收盘：快照 → 评估 →（live）旧评估/校准 → 复盘"),
-    ("weekly", "weekly", ["0 17 * * 1-5"], "每天触发，只在本周最后一个交易日执行"),
-    ("maintenance", "maintenance", ["0 20 * * *"], "备份、清理、schema 自检、Prefect 运行记录清理"),
+    # (flow 函数名, deployment 名, cron 列表, 说明, 入口文件)
+    ("premarket", "premarket", ["30 6 * * 1-5"], "盘前全流程：采集 → 计算（含执行计划 / 两仓额度）→ 数据门 → 上下文 → 08:45 逐股 verdict + 全局决策 → 通知", ENTRY),
+    ("premarket_watchdog", "premarket_watchdog", ["40 8 * * 1-5"], "开盘前兜底：今天没有盘前运行记录就补触发", ENTRY),
+    ("intraday", "intraday", INTRADAY_CRONS, "盘中 17 个时点：快照 → 触发器（信号属性）→ 每个时点逐股 verdict + 全局决策", ENTRY),
+    ("close", "close", ["5 15 * * 1-5"], "收盘：快照 → 评估 →（live）旧评估/校准 → 复盘", ENTRY),
+    ("weekly", "weekly", ["0 17 * * 1-5"], "每天触发，守卫只放行本周最后一个交易日", ENTRY),
+    ("stock_selection", "stock_selection", ["0 10 * * 6"], "周六 10:00 周度选股：全市场候选 → 信号卡 → LLM 初筛 / 下钻 / 逐只结论 / 定稿 → 观察池 20 只 + 执行计划", ENTRY_SELECTION),
+    ("maintenance", "maintenance", ["0 20 * * *"], "备份、清理、schema 自检、Prefect 运行记录清理", ENTRY),
 ]
 
 
@@ -33,8 +35,8 @@ def deploy_all(paused: bool = False) -> list[str]:
     from prefect.client.schemas.objects import ConcurrencyLimitConfig, ConcurrencyLimitStrategy
     from prefect.schedules import Cron
     out = []
-    for fn, name, crons, desc in DEPLOYMENTS:
-        f = _flow.from_source(source=C.ROOT, entrypoint=f"{ENTRY}:{fn}")
+    for fn, name, crons, desc, entry in DEPLOYMENTS:
+        f = _flow.from_source(source=C.ROOT, entrypoint=f"{entry}:{fn}")
         dep_id = f.deploy(
             name=name, work_pool_name=POOL, build=False, push=False, paused=paused,
             schedules=[Cron(c, timezone=TZ) for c in crons],

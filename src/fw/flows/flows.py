@@ -131,15 +131,6 @@ def compute_intraday(d: str, slot: str, run_id: str, _after=None) -> dict:
     return res
 
 
-@task(name="intraday_quiet_log", retries=0, timeout_seconds=60)
-def intraday_quiet_log(d: str, slot: str, info: dict) -> str:
-    """无新触发：不调 LLM，由代码写一段模板日志。"""
-    from fw.agent import output
-    output.append_log(d, f"\n## {slot} 盘中分析（新系统{'·影子' if C.is_shadow() else ''}）\n- 结论：无新触发（规则触发 {info.get('triggers', 0)} 条，"
-                         f"均为当日已出现过的）\n- 通知：未发送（无新信号）\n")
-    return "quiet"
-
-
 @task(name="evaluate_advices", retries=0, timeout_seconds=600)
 def evaluate_advices(d: str, _after=None) -> dict:
     from fw import jobs
@@ -199,7 +190,7 @@ def cleanup_prefect_runs(keep_days: int = 90) -> dict:
 def _skip(g):
     mirror_end(g, "skipped", g.reason)
     _log().info("跳过 %s %s：%s", g.flow, g.trade_date, g.reason)
-    return {"skipped": g.reason}
+    return {"skipped": g.reason, "guard": g.checks}
 
 
 def _wait_until(d: str, hm: str):
@@ -238,8 +229,9 @@ def premarket(trade_date: str | None = None, force: bool = False, decide_llm: bo
     return out
 
 
-@flow(name="intraday", retries=0, timeout_seconds=600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
+@flow(name="intraday", retries=0, timeout_seconds=840, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
 def intraday(slot: str | None = None, trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
+    """每个时点都调用 LLM（v0.2：触发器只是信号属性，不再由「有无新触发」决定是否决策）。"""
     g = deadline_guard("intraday", trade_date, slot, force=force)
     if g.skip:
         return _skip(g)
@@ -248,13 +240,10 @@ def intraday(slot: str | None = None, trade_date: str | None = None, force: bool
     sync_ledger()
     snap = collect_intraday(d, s, rid)
     comp = compute_intraday(d, s, rid, _after=snap)
-    out = {"slot": s, "triggers": comp}
-    if comp.get("new"):
-        ctx = build_context(d, "intraday", s, g.late, None, rid, _after=comp)
-        if decide_llm:
-            out["decision"] = decide(d, "intraday", s, g.late, rid, _after=ctx)
-    else:
-        out["decision"] = intraday_quiet_log(d, s, comp)
+    ctx = build_context(d, "intraday", s, g.late, None, rid, _after=comp)
+    out = {"slot": s, "triggers": comp, "context": ctx}
+    if decide_llm:
+        out["decision"] = decide(d, "intraday", s, g.late, rid, _after=ctx)
     mirror_end(g, "completed", out)
     return out
 
@@ -279,12 +268,8 @@ def close(trade_date: str | None = None, force: bool = False, decide_llm: bool =
 
 @flow(name="weekly", retries=0, timeout_seconds=3 * 3600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
 def weekly(trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
-    from fw import jobs
     g = deadline_guard("weekly", trade_date, force=force)
     if g.skip:
-        return _skip(g)
-    if not force and not jobs.is_last_trading_day_of_week(g.trade_date):
-        g.reason = "不是本周最后一个交易日"
         return _skip(g)
     mirror_start(g)
     d, rid = g.trade_date, g.run_id
@@ -310,18 +295,12 @@ def maintenance(trade_date: str | None = None, force: bool = False) -> dict:
 
 @flow(name="premarket_watchdog", retries=0, timeout_seconds=300)
 def premarket_watchdog(trade_date: str | None = None) -> dict:
-    """开盘前兜底（与框架的补跑行为无关）：今天没有 premarket 运行记录（或已失败/跳过）就主动触发一次。"""
-    from fw.flows.common import is_trading_day
-    from fw.store import db, records
-    d = C.norm_date(trade_date) if trade_date else C.today_str()
-    ok, why = is_trading_day(d)
-    if not ok:
-        return {"skipped": why}
-    with db.session() as conn:
-        runs = records.runs_on(conn, d, "premarket")
-    live = [r for r in runs if r["status"] in ("running", "completed")]
-    if live:
-        return {"ok": f"premarket 已有运行记录（{live[-1]['status']}）"}
+    """开盘前兜底（与框架的补跑行为无关）：今天没有 premarket 运行记录（或已失败/跳过）就主动触发一次。
+    交易日 / 截止 09:20 / 「今天还没有盘前运行记录」都由守卫规则（config/guards.json）判断。"""
+    g = deadline_guard("premarket_watchdog", trade_date)
+    if g.skip:
+        return {"skipped": g.reason, "guard": g.checks}
+    d = g.trade_date
     from prefect.deployments import run_deployment
     fr = run_deployment("premarket/premarket", parameters={"trade_date": d}, timeout=0)
     sched_log(f"premarket_watchdog：{d} 没有盘前运行记录，已补触发 {getattr(fr, 'id', '')}")

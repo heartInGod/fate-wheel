@@ -2,7 +2,7 @@
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://fw.local/turn/v1",
  "title": "turn",
- "description": "决策循环每一步的模型输出：请求数据，或提交决策（二选一）",
+ "description": "决策循环每一步的模型输出：request 请求数据 / analyze 单 lens 分析 / verdict 逐股结论 / decision 全局决策 / selection 选股结论 / final 选股定稿",
  "oneOf": [
   {
    "type": "object",
@@ -53,6 +53,134 @@
    "additionalProperties": false,
    "required": [
     "type",
+    "analyses",
+    "why"
+   ],
+   "properties": {
+    "type": {
+     "const": "analyze"
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 300
+    },
+    "analyses": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 3,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "lens",
+       "code"
+      ],
+      "properties": {
+       "lens": {
+        "type": "string",
+        "pattern": "^(market|security|select)\\.[a-z0-9_]+$"
+       },
+       "code": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "verdicts"
+   ],
+   "properties": {
+    "type": {
+     "const": "verdict"
+    },
+    "verdicts": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 30,
+     "items": {
+      "$ref": "https://fw.local/stock_verdict/v1"
+     }
+    },
+    "thesis_updates": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "code",
+       "premise_id",
+       "status",
+       "evidence"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "premise_id": {
+        "type": "string"
+       },
+       "status": {
+        "enum": [
+         "成立",
+         "存疑",
+         "失效",
+         "待核实"
+        ]
+       },
+       "evidence": {
+        "type": "string",
+        "maxLength": 400
+       },
+       "source": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     }
+    },
+    "stance_updates": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "code",
+       "stance",
+       "reason"
+      ],
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "stance": {
+        "type": "string",
+        "maxLength": 300
+       },
+       "reason": {
+        "type": "string",
+        "maxLength": 300
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
     "decision"
    ],
    "properties": {
@@ -61,6 +189,43 @@
     },
     "decision": {
      "$ref": "https://fw.local/decision/v1"
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "verdicts"
+   ],
+   "properties": {
+    "type": {
+     "const": "selection"
+    },
+    "verdicts": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 400,
+     "items": {
+      "$ref": "https://fw.local/selection_verdict/v1"
+     }
+    }
+   }
+  },
+  {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "final"
+   ],
+   "properties": {
+    "type": {
+     "const": "final"
+    },
+    "final": {
+     "$ref": "https://fw.local/selection_final/v1"
     }
    }
   }

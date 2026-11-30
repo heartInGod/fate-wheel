@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """fate-wheel 统一入口：python3 main.py <命令> [参数...]（WSL 里用包装命令 `fw <命令>`）。
 
+服务（也可用 `fate-wheel <命令>`）：
+  fw start                             启动服务（Prefect server + worker）；已在运行则重启
+  fw stop                              关闭服务
+  fw view [--no-refresh]               打开控制台 web/console.html（默认先用本地缓存刷新数据）
+
 后台系统（Prefect 编排，设计见 docs/refactor/agent_system_design.md）：
   fw ctl status                        今天跑得怎样（flow 运行、通知、LLM 用量、Prefect 部署与 worker）
   fw ctl run premarket [--date D] [--force] [--no-llm] [--local]
@@ -29,6 +34,9 @@ if SRC not in sys.path:
 
 # 命令 -> (模块, 说明)
 COMMANDS = {
+    "start":     ("fw.service", "启动服务（Prefect server + worker）；已在运行则重启"),
+    "stop":      ("fw.service", "关闭服务"),
+    "view":      ("fw.service", "打开控制台 web/console.html"),
     "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
     "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
     "flows":     ("fw.cli", "Prefect 部署：deploy"),
@@ -51,6 +59,7 @@ COMMANDS = {
     "datamul":   ("fw.util.datamul", "数据文件归档路径解析与校验"),
 }
 FW_CLI = "fw.cli"
+FULL_ARGV = {FW_CLI, "fw.service"}   # 这些模块按第一个参数分派子命令，要收到命令名本身
 
 
 def show_logs(args):
@@ -157,8 +166,8 @@ def main(argv=None):
     def _exec():
         saved = sys.argv
         try:
-            # fw.cli 共用一个入口：把子命令组名（store/ctl/flows/step）一并传下去
-            sys.argv = [mod] + (argv if mod == FW_CLI else argv[1:])
+            # fw.cli / fw.service 共用一个入口：把命令名（store/ctl/… 或 start/stop/view）一并传下去
+            sys.argv = [mod] + (argv if mod in FULL_ARGV else argv[1:])
             runpy.run_module(mod, run_name="__main__", alter_sys=True)
             return 0
         finally:

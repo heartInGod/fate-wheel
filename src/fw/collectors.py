@@ -302,6 +302,12 @@ def collect_main(trade_date, job_run_id=None) -> dict:
     eb += [{"item": "market_flow", "error": str(x)} for x in mf.get("errors") or []]
     pack.write_json("market/breadth.json", "breadth", _jsonable(mf), name="breadth",
                     sources=["sina", "eastmoney", "tencent"], errors=eb)
+    from fw.sources import batch
+    ei = []
+    iw = _safe(ei, "index_window", batch.index_window, 60) or {}
+    ei += [{"item": f"index_window {k}", "error": v} for k, v in (iw.get("errors") or {}).items()]
+    pack.write_json("market/index_window.json", "index_window", _jsonable({"indices": iw.get("indices") or []}),
+                    name="index_window", sources=["tencent", "eastmoney"], errors=ei, critical=False)
     # 个股新闻摘要 MD
     for c, item, _e in details:
         ns = item.get("news") or []

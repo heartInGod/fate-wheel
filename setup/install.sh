@@ -15,15 +15,17 @@ chmod 600 "$HOME/.config/fate-wheel/env"
 echo "== 1. Python 环境（uv sync）"
 uv sync
 
-echo "== 2. fw 包装命令 → ~/.local/bin/fw"
-cat > "$HOME/.local/bin/fw" <<EOF
+echo "== 2. 包装命令 → ~/.local/bin/fw、~/.local/bin/fate-wheel（两者等价）"
+for name in fw fate-wheel; do
+cat > "$HOME/.local/bin/$name" <<EOF
 #!/bin/bash
-# fw <子命令>：等价于项目 .venv 下的 python main.py <子命令>（由 setup/install.sh 生成）
+# $name <子命令>：等价于项目 .venv 下的 python main.py <子命令>（由 setup/install.sh 生成）
 export PATH="\$HOME/.local/bin:\$PATH"
 cd "$ROOT" || exit 1
 exec "$ROOT/.venv/bin/python" main.py "\$@"
 EOF
-chmod +x "$HOME/.local/bin/fw"
+chmod +x "$HOME/.local/bin/$name"
+done
 
 echo "== 3. 数据库：迁移 + 从 CSV 导入 + 对账"
 .venv/bin/python main.py store import

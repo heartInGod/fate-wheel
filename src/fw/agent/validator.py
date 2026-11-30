@@ -76,7 +76,7 @@ def check(decision: dict, limits: dict, evidence_index=(), sent_today=(), thesis
     for raw in decision.get("actions") or []:
         a = dict(raw)
         code = str(a.get("code"))
-        flags, notes = [], []
+        flags, notes = list(a.get("plan_flags") or []), []   # 模型的计划标记（overdue_exit / plan_pause / plan_resume）一并留痕
         a["validation"], a["qty_before_clip"] = "pass", None
         L = limits.get(code)
 
@@ -87,8 +87,8 @@ def check(decision: dict, limits: dict, evidence_index=(), sent_today=(), thesis
         if (code, a["action"]) in seen:
             reject("同一标的同一动作重复出现")
         seen.add((code, a["action"]))
-        if not L:
-            reject(f"未知标的 {code}（不在持仓/自选/长线候选里）")
+        if not L and a["action"] not in NO_QTY_ACTIONS:   # 不带数量的观察类结论不需要上限
+            reject(f"{code} 不在上限表里（无持仓/观察池可买上限），不能给 {a['action']}")
         if a["action"] in NO_QTY_ACTIONS:
             if a.get("qty"):
                 notes.append(f"{a['action']} 不带数量，qty {a['qty']}→0")

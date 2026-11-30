@@ -1,0 +1,101 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/signal_card/v1",
+ "title": "signal_card",
+ "description": "信号卡：一个 lens 对一个标的（或大盘）的确定性压缩结果；compression 只决定传多少信息，不决定是否分析",
+ "type": "object",
+ "required": [
+  "id",
+  "lens",
+  "code",
+  "as_of",
+  "compression",
+  "strength",
+  "direction",
+  "summary",
+  "source_hash"
+ ],
+ "properties": {
+  "id": {
+   "type": "string"
+  },
+  "lens": {
+   "type": "string",
+   "pattern": "^(market|security|select)\\.[a-z0-9_]+$"
+  },
+  "code": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "name": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "as_of": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "compression": {
+   "enum": [
+    "unchanged",
+    "brief",
+    "full"
+   ]
+  },
+  "strength": {
+   "type": "number",
+   "minimum": 0,
+   "maximum": 1
+  },
+  "direction": {
+   "enum": [
+    "positive",
+    "negative",
+    "neutral"
+   ]
+  },
+  "summary": {
+   "type": "string",
+   "maxLength": 400
+  },
+  "facts": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "evidence_keys": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "raw_ref": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "source_hash": {
+   "type": "string"
+  },
+  "reason": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "prev_as_of": {
+   "type": [
+    "string",
+    "null"
+   ]
+  }
+ }
+}

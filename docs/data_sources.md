@@ -55,6 +55,14 @@
 | `commodity` | 商品 | 钨：中钨在线 ctia.com.cn 日评；国内期货：新浪期货日K+实时；外盘期货：新浪；BDI：东方财富 | 商品 / 行业价格品种 | ids=品种ID列表（可选，默认全部；thesis.py link 查看可选） | 品种名、单位、最新值及日期、1日/1周/1月变化%、近30天高低、最近6个点（钨精矿/APT、沪铝/沪铜/原油/碳酸锂/集运/沪金、布油/WTI/美气、BDI） |
 | `account` | 持仓 | 本地 account.csv | - | 无 | 总资产、总市值、可用资金、浮动盈亏、仓位 |
 | `snapshot` | 汇总 | 组合以上接口 | 全部持仓 | mode=premarket/intraday | premarket：开市状态、指数、账户、每只持仓的行情+盈亏+技术位+近5日资金流+两融+近3日公告+新增公告+新闻、ETF溢价、南向资金、板块资金榜、7x24快讯、定位前提 thesis、关联商品价格 commodity，并刷新资料档案；intraday：行情+盈亏+技术位+实时资金流+当日公告+新增公告、ETF溢价、南向、板块资金榜（commodity 取盘前缓存） |
+| `all_a_shares` | 选股 | 东财 push2 clist → 新浪行情中心 `Market_Center.getHQNodeData?node=hs_a` → 本地快照 `cache/universe/`（stale=true） | 沪深A股 | as_of | 全市场代码、名称、现价、涨跌幅、成交额、换手、PE、PB、总/流通市值、行业（新浪行业节点，缓存 7 天）、来源 |
+| `screen_base` | 选股 | 本地计算 | all_a_shares 的行 | rows, rules | 按 `signals/universe.json` 的 screen 过滤后的候选与剔除原因 |
+| `by_industry` / `by_concept` | 选股 | 新浪行业 / 概念节点 | A股 | name | 成分股代码、名称 |
+| `kline_batch` | 批量 | 本地缓存 → 腾讯 / 东财 push2his 交替 | A股/ETF | codes, count, end | 每只日 K、错误表、命中缓存数 |
+| `fund_flow_batch` | 批量 | 新浪 MoneyFlow，失败回退东财 push2his | A股/ETF | codes, days | 每只近 N 日资金流 |
+| `margin_batch` | 批量 | 东财数据中心 RPTA_WEB_RZRQ_GGMX，按交易日整页拉 | 两融标的 | codes, days | 每只两融余额与变化 |
+| `announcements_batch` / `profile_batch` | 批量 | 本地档案（先增量同步） | A股/港股/ETF | codes | 每只近期公告 / 资料档案 |
+| `index_window` | 批量 | 腾讯 / 东财日 K | 上证、深成、创业板、沪深300 | days | 指数近 N 日 K，盘前写 `market/index_window.json` 供大盘信号卡用 |
 
 ## 本地档案
 
@@ -81,6 +89,7 @@
 ## 已知限制
 
 - 港股（MINIMAX-W）没有可靠的资金流和两融数据，东方财富失败时无回退。
+- 2026-11 起东方财富 push2（clist / ulist / fflow，含 push2delay、http 变体）对本机持续断开连接，全市场列表与板块、个股资金流实际走新浪；push2his 日 K 可用，资金流时好时坏。
 - 北向资金自 2024 年起不再披露实时净买入，`connect_flow` 只有南向数据有意义。
 - 两融数据 T+1 更新；QDII 基金净值滞后 1~2 个交易日，159659 溢价以实时 IOPV 计算的 `premium_pct` 为准。
 - 财联社电报接口需要签名，未接入，快讯改用新浪 7x24。
@@ -124,11 +133,11 @@ available(今天) = shares(今天) − locked(今天)
 
 | 文件 | 作用 |
 |---|---|
-| `rules_params.json` | 量化阈值：角色关键词、做T/加仓/减仓/止损/异动/溢价阈值、去重比例、按代码覆盖（MINIMAX-W 止损 155/警戒 165、159659 溢价上限 3%、半导体二选一）、评估口径；`auto` 段是动态阈值的开关、搜索上下限、单日限幅（±30%）与仓位约束（单只 ≤ 总资产 20%、不设现金底线、单笔 ≤ 5%、1/4 凯利；长线仓 ≤ 8 只、单只目标 ≥ 3 万、< 1 万算碎仓；单笔 EV < `min_ev_yuan` 20 元不操作）；`sleeves` 段是两仓制：`trade` 交易仓（预算 20%、目标价差 `min_move_pct` 3%、持有 `hold_days` 5 天、固定归交易仓的代码）、`core` 长线仓（80%、单只目标 10%、估值参数 `valuation`、选股 `screen`）。**只由人改**，改前先看 `data/report/eval/summary.md` 和 `logs/calib/` |
+| `rules_params.json` | 量化阈值：角色关键词、做T/加仓/减仓/止损/异动/溢价阈值、去重比例、按代码覆盖（MINIMAX-W 止损 155/警戒 165、159659 溢价上限 3%、半导体二选一）、评估口径；`auto` 段是动态阈值的开关、搜索上下限、单日限幅（±30%）与仓位约束（单只 ≤ 总资产 20%、不设现金底线、单笔 ≤ 5%、1/4 凯利；长线仓 ≤ 8 只、单只目标 ≥ 3 万、< 1 万算碎仓；单笔 EV < `min_ev_yuan` 20 元不操作）；`sleeves` 段是两仓制：`trade` 短线仓（预算 50%、目标价差 `min_move_pct` 3%、持有 `hold_days` 5 天、固定归交易仓的代码）、`core` 长线仓（50%、单只目标 10%、估值参数 `valuation`、选股 `screen`）。**只由人改**，改前先看 `data/report/eval/summary.md` 和 `logs/calib/` |
 | `calibrate.py` | 动态阈值校准（收盘 flow 运行，约 1.5 分钟）：拉新浪 5 分钟 K（约 41 个交易日，增量缓存 `cache/calib/m5/`）、腾讯不复权日 K（`cache/calib/day/`）、沪深300 日 K；按时点重放引擎规则、扣手续费算收益，坐标搜索 k 值，写 `rules_auto.json`（自动生成，人和定时任务都不要手改）与报告 `data/report/calib/yyyyMMdd.md`。`show` 看当前生效值，`ev --code --type --price [--qty]` 给大模型自补信号算 EV，`--offline` 只用缓存，`--dry-run` 不写文件 |
 | `auto_params.py` / `fees.py` | 动态阈值换算（阈值 = 标的 ATR20% × k）、EV 查表（规则×品种×市场状态，分层收缩）、按 EV 反推保本金额/有效金额（不设固定最低金额）、凯利定量与仓位/现金约束；`fees.py` 按银河证券收费说明估算手续费 |
 | `signals_engine.py` | 读快照算候选：同标的同方向按优先级合并、二选一分组、与当天已有信号去重（价格变化 < 3%）、卖出量按 `available` 封顶、加仓量按可用资金取整手；做T候选自动附成对区间 `pair_zone`（偏移 d=max(`t.pair_min_pct`, 当日振幅×`t.pair_amp_frac`, `sleeves.trade.min_move_pct` 3%)，宽 `t.pair_width_pct`）。`rules_auto.json` 有效（≤4 天）时阈值按标的 ATR 动态换算，每条买卖候选附 `ev` 并按 EV/仓位重算 `qty`，EV ≤ 0、EV < 20 元或仓位/现金/交易仓预算到顶的标 `ev_negative`（止损只标注），买入类上方空间 < 3% 的标 `blocked`、够的附 `tp_price`（+3%）与 `hold_days`；持仓按两仓评估（长线仓只做T），只数上限与碎仓只看长线仓，碎仓减仓改为清仓；输出 `auto` 段（市场状态、k）、`portfolio` 段（长线仓只数/碎仓、交易仓市值/预算）和 `open_trades`（交易仓买入的止盈/到期提醒）。`--mode premarket` 输出各标的支撑/压力位，以及动态阈值 `thresholds`、仓位占比、可买空间 `buy_room_yuan`（交易仓叠加剩余预算，长线仓为 null）/ `cash_room_yuan`，以及 `core`（长线仓分区、目标价）与 `open_trades` |
-| `core_value.py` | 长线仓（两仓制的 80%）：东方财富 datacenter 拉估值（PE/PB 及 5 年分位）、一致预期 EPS 与机构目标价、财报（营收/净利同比、ROE），目标价 = 一致预期 EPS × 合理 PE（5 年 PE 中位数，限制在 [8, 40]，不高于机构最高目标价）；按现价相对目标价分 买入区（空间 ≥ 30%，补到目标仓位 10%，分 2 批）/ 持有区 / 卖出区（到目标价卖一半）/ 清仓区（≥ 目标×1.15）；净利同比转负、ROE 不达标、一致预期 EPS 下调 ≥ 15% 时标「逻辑复查」（不自动卖）。港股、亏损股和 `sleeves.trade.force` 归交易仓；ETF 由 `etf_value.py` 按指数估值法判断（见下一行）。长线持仓还要过持仓成本约束 `cost_gate`：保本价 = 成本价 + 卖出费用；深套 > 30% 且目标价 < 保本价的只做T不加仓，首批之后的加仓要求现价 ≤ 成本×0.92，卖出要求现价 ≥ 保本价×1.05（逻辑复查触发的除外）；`status` 输出 cost / breakeven / pnl_pct / cost_block。`review` 每周复查（周报 flow），写 `core_auto.json`（持仓分仓 + 长线候选，自动生成，不要手改）与 `data/report/core/yyyyMMdd.md`；`status` 输出当前分区 JSON；`--dry-run` 不写文件 |
+| `core_value.py` | 长线仓（两仓制的 50%）：东方财富 datacenter 拉估值（PE/PB 及 5 年分位）、一致预期 EPS 与机构目标价、财报（营收/净利同比、ROE），目标价 = 一致预期 EPS × 合理 PE（5 年 PE 中位数，限制在 [8, 40]，不高于机构最高目标价）；按现价相对目标价分 买入区（空间 ≥ 30%，补到目标仓位 10%，分 2 批）/ 持有区 / 卖出区（到目标价卖一半）/ 清仓区（≥ 目标×1.15）；净利同比转负、ROE 不达标、一致预期 EPS 下调 ≥ 15% 时标「逻辑复查」（不自动卖）。港股、亏损股和 `sleeves.trade.force` 归交易仓；ETF 由 `etf_value.py` 按指数估值法判断（见下一行）。长线持仓还要过持仓成本约束 `cost_gate`：保本价 = 成本价 + 卖出费用；深套 > 30% 且目标价 < 保本价的只做T不加仓，首批之后的加仓要求现价 ≤ 成本×0.92，卖出要求现价 ≥ 保本价×1.05（逻辑复查触发的除外）；`status` 输出 cost / breakeven / pnl_pct / cost_block。`review` 每周复查（周报 flow），写 `core_auto.json`（持仓分仓 + 长线候选，自动生成，不要手改）与 `data/report/core/yyyyMMdd.md`；`status` 输出当前分区 JSON；`--dry-run` 不写文件 |
 | `industry_heat.py` | 行业景气分（被 `core_value.py review` 调用，也可单独 `fw industry [--refresh] [行业名…]` 看排名）：东方财富 datacenter `RPT_LICO_FN_CPD` 按报告期整页拉全市场营收/归母净利/东财二级行业（每页 500 条），`push2 clist m:90+t:2` 行业板块列表，`push2his kline`（板块 1 年日 K 与成交额）与 `fflow/daykline`（近 20 日主力净流入）。每个二级行业算营收/净利 CAGR（同口径样本加总；基期从 2023 年报起算、2022 疫情年不用，之后滚动 3 年）、今年累计净利同比、1 年指数涨幅、20 日主力净流入占比，取全行业百分位加权得景气分；高景气（≥70 且基期以来、今年净利都增长）放宽 PE 上限到 80、合理 PE 上限到 60，低景气（≤30）买入线收紧到 40%，长线仓空位高景气优先。参数在 `rules_params.json` `sleeves.core.industry`；缓存在 `cache/industry/`（年报永久，季报和景气结果当天有效），首次拉取约 1~2 分钟。景气分 = 基础分 + 政策分（见下一行） |
 | `policy_signal.py` / `policy_signals.json` | 政策加分（被 `industry_heat.py` 调用；`fw policy [日期]` 看当天政策分，`fw policy check` 校验）。`policy_signals.json` 是人/Agent 按 `data/research/policy/PROMPT.md` Part A 录入的国家级政策事件库（发改委/国务院新闻办发布会实录：`{直播页URL}wzsl/wenzi.json`；政策文件、部委文章等），每个事件给东财二级行业打强度 s∈[−3,+3]，个别主业与东财分类不一致的公司可在 stocks 里打分（≤±2）。权重 = 0.5^(天数/半衰期)，半衰期 讲话 5 / 发布会 7 / 监管规则 15 / 政策文件 20 / 资金落地 30 天，权重 < 0.05 失效；行业政策分 = 10 × clip(Σ s·w / 3, −1, 1)，个股上限 6。政策分不缓存（每天衰减）；高景气的盈利门槛不变。参数在 `sleeves.core.industry.policy`。定时任务只能追加事件，不得改已有事件的 s |
 | `etf_value.py` | ETF 长线评估（被 `core_value.py review` 调用）：中证指数官网 `csindex-home/perf/index-perf`（指数日线，`peg` 字段为 PE TTM，2010 年起）；蛋卷基金 `djapi/index_eva/pe_history/{代码}`（海外指数 PE 历史，约每周一点）+ 新浪 `US_MinKService.getDailyK`（美股指数点位）；东方财富 F10 `jbgk_{代码}.html`（跟踪标的、管理费）、`ulist.np`（ETF 现价/成交额/规模）、`f10/lsjz`（净值）；腾讯行情 IOPV 溢价。指数盈利 = 点位 / PE；准入看盈利 10 年年化、估值历史长度、规模/成交额/费率；目标价 = 净值 × 周期修正盈利 × 10 年中位 PE / 指数点位。ETF → 估值指数的对应写在 `rules_params.json` `sleeves.core.etf.index_map` |
@@ -157,13 +166,13 @@ fw calibrate ev --code 159813 --type add --price 0.53   # 自补信号的 EV 与
 fw test                                   # 全部离线单元测试
 ```
 
-## 自选股（社保优选 30 只）
+## 自选股（观察池，周度选股生成）
 
-和持仓同频（盘中每 15 分钟）判断，**只出买点信号**，不做做T、减仓或异动提醒。名单来源和筛选依据见 `data/research/社保优选30_2026Q3.{md,csv}`。
+名单每周六由 `stock_selection` 重写（约 20 只，长线 / 短线各半），历史在 `data/watchlist/history/<选股日>.json`，写入前备份为 `watchlist.csv.bak`。新架构里观察池标的和持仓一样每个时点进入逐股结论，下文的 `watch_dip` / `watch_break` 规则信号只用于收盘评估与校准（legacy 引擎）。
 
 | 文件 / 字段 | 作用 |
 |---|---|
-| `watchlist.csv` | 名单：代码、名称、行业、加入日期、来源、关注要点。**只由人改**；已经持有的代码会自动从自选里剔除 |
+| `watchlist.csv` | 名单：代码、名称、行业、加入日期、来源、关注要点。由周度选股写（原子替换）；人要补充代码用 `signals/universe.json` 的 `pools.codes`；已经持有的代码会自动从自选里剔除 |
 | `src/fw/sources/watchlist.py` | `watch_tech()` 用前一交易日及以前的 130 根日 K 算 MA5/10/20/60、20/60 日高低点、5/20 日涨幅、5 日均量，按天缓存到 `cache/watch_tech.json`；`watch_rows()` 批量取实时行情并合并技术位 |
 | 快照 `watchlist` 字段 | `snapshot.py` 每次采集都写入；盘前同时给自选股同步近 3 天公告（写入 `announcements_new`）和公司资料（超过 7 天才刷新） |
 | `rules_params.json` 的 `watch` 段 | 阈值和开关（`enabled`） |

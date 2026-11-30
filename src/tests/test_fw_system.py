@@ -34,7 +34,8 @@ class StoreTest(TempEnv):
             self.assertEqual(norm(p), norm(getattr(ledger, os.path.basename(p).split(".")[0].upper() + "_CSV")),
                              os.path.basename(p))
         with db.session() as conn:
-            self.assertEqual(conn.execute("select count(*) from schema_migrations").fetchone()[0], 1)
+            n_files = len([f for f in os.listdir(db.MIGRATIONS_DIR) if f.endswith(".sql")])
+            self.assertEqual(conn.execute("select count(*) from schema_migrations").fetchone()[0], n_files)
 
     def test_sqlite_mode_reads_same_as_csv_and_add_operation(self):
         from fw.sources.holdings import holdings

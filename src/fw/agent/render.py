@@ -100,6 +100,8 @@ def log_section(task, trade_date, slot, decision, result, *, late=False, degrade
             L += ["", decision["log_markdown"].strip(), ""]
     if degraded:
         L.append(f"- 数据降级：{'、'.join(degraded)}")
+    if llm and llm.get("stages"):
+        L.append(f"- 分步：{llm['stages']}")
     if llm:
         L.append(f"- 模型：{llm.get('model')}，{llm.get('steps')} 步 / {llm.get('requests')} 次数据请求 / 格式错误 {llm.get('invalid_outputs')} / "
                  f"校验修改 {llm.get('revisions')}；token 入 {llm.get('input_tokens')} 出 {llm.get('output_tokens')}；耗时 {round((llm.get('latency_ms') or 0) / 1000)}s")

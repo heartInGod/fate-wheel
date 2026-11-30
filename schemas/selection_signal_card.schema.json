@@ -1,0 +1,106 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/selection_signal_card/v1",
+ "title": "selection_signal_card",
+ "description": "选股信号卡（每只候选一张，含各 select.* lens 的事实与压缩档位）",
+ "type": "object",
+ "required": [
+  "id",
+  "code",
+  "name",
+  "as_of",
+  "compression",
+  "strength",
+  "lenses"
+ ],
+ "properties": {
+  "id": {
+   "type": "string"
+  },
+  "code": {
+   "type": "string",
+   "pattern": "^([0-9]{6}|[0-9]{4,5}(\\.HK)?)$"
+  },
+  "name": {
+   "type": "string"
+  },
+  "industry": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "as_of": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "compression": {
+   "enum": [
+    "unchanged",
+    "brief",
+    "full"
+   ]
+  },
+  "strength": {
+   "type": "number",
+   "minimum": 0,
+   "maximum": 1
+  },
+  "weekly_return_pct": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "return_4w_pct": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "position_pct_from_high": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "turnover_ratio_vs_ma20": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "fund_turn": {
+   "type": [
+    "boolean",
+    "null"
+   ]
+  },
+  "sector_rank": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "lenses": {
+   "type": "object",
+   "additionalProperties": {
+    "$ref": "https://fw.local/signal_card/v1"
+   }
+  },
+  "evidences": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "risk_flags": {
+   "type": [
+    "array",
+    "null"
+   ]
+  }
+ }
+}

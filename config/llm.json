@@ -25,11 +25,17 @@
     "max_retries": 2,
     "max_output_tokens": 8000
   },
+  "_tasks_comment": "盘前 / 盘中分两步：verdict（逐股，verdict_batch 只一批、verdict_concurrency 并行）→ decision（全局聚合）。analyze_max：一次运行最多调用分析器次数。选股：select_screen 初筛 / select_verdict 下钻后逐只结论 / select_final 定稿。",
   "tasks": {
-    "premarket": {"model_ref": "default", "max_steps": 20, "max_seconds": 900},
-    "intraday":  {"model_ref": "default", "max_steps": 20, "max_seconds": 360},
+    "premarket": {"model_ref": "default", "max_steps": 12, "max_seconds": 900, "verdict_batch": 1, "verdict_concurrency": 4,
+                  "verdict_max_steps": 8, "verdict_max_seconds": 400, "decision_max_steps": 8, "analyze_max": 8},
+    "intraday":  {"model_ref": "default", "max_steps": 8, "max_seconds": 300, "verdict_batch": 4, "verdict_concurrency": 6,
+                  "verdict_max_steps": 6, "verdict_max_seconds": 240, "decision_max_steps": 6, "analyze_max": 4},
     "review":    {"model_ref": "default", "max_steps": 20, "max_seconds": 1200},
-    "weekly":    {"model_ref": "default", "max_steps": 20, "max_seconds": 1200}
+    "weekly":    {"model_ref": "default", "max_steps": 20, "max_seconds": 1200},
+    "select_screen":  {"model_ref": "default", "max_steps": 4, "max_seconds": 600},
+    "select_verdict": {"model_ref": "default", "max_steps": 8, "max_seconds": 900, "analyze_max": 12},
+    "select_final":   {"model_ref": "default", "max_steps": 6, "max_seconds": 900}
   },
   "_budget_comment": "daily_usd=null：不设每日金额上限（2026-11-28 用户决定；provider 单价未知，pricing 为空时费用记 0）。per_call/per_decision 是单次调用和单次决策循环的防失控上限，仍生效。",
   "budget": {"daily_usd": null, "per_call_input_tokens": 120000, "per_decision_tokens": 1200000},

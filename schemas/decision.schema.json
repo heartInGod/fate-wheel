@@ -160,6 +160,23 @@
        "string",
        "null"
       ]
+     },
+     "tranche": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "执行计划里本步对应的批次 id（e1 / x1 / t）"
+     },
+     "plan_flags": {
+      "type": "array",
+      "items": {
+       "enum": [
+        "overdue_exit",
+        "plan_pause",
+        "plan_resume"
+       ]
+      }
      }
     }
    }

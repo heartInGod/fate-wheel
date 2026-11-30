@@ -252,15 +252,54 @@ def _clean_levels(res):
     return keep
 
 
-def _open_trade_obs(ots):
-    out = []
-    for t in ots or []:
-        out.append({"id": f"open-{t.get('id')}", "code": str(t.get("code")), "name": t.get("name"),
-                    "rule": f"open_trade_{t.get('action')}", "type": t.get("type"),
-                    "direction": "sell_side" if t.get("action") in ("take_profit", "expire") else "neutral",
-                    "price": _f(t.get("price")), "zone": None,
-                    "evidence": [f"{t.get('date')} 买入 {t.get('qty')}，止盈 {t.get('tp_price')}，已持有 {t.get('held_days')}/{t.get('hold_days')} 个交易日"],
-                    "ev": None, "status": t.get("action"), "metrics": {"buy_price": t.get("buy_price"), "qty": t.get("qty")}})
+# ---------------------------------------------------------------- 两仓 1:1 额度（执行计划优先）
+
+SLEEVE_NAME = {"core": "长线仓", "trade": "短线仓"}
+
+
+def apply_sleeve_rooms(limits: dict, snap: dict, plans: dict, params: dict) -> dict:
+    """两仓额度 = 总资产 × sleeves.<仓>.budget_frac（rules_params.json，1:1）。归属：执行计划的 sleeve 优先，其次规则引擎分类。
+    就地把每个标的的 max_buy_qty 裁到所属仓余额以内（未持仓的另受现金底线、单只上限约束）；返回两仓额度摘要。"""
+    from fw import plans as PL
+    acc = snap.get("account") or {}
+    TA, cash = _f(acc.get("total_assets")), _f(acc.get("cash_available")) or 0
+    sz = (params.get("auto") or {}).get("sizing") or {}
+    sc = params.get("sleeves") or {}
+    value = {"core": 0.0, "trade": 0.0}
+    for code, L in limits.items():
+        L["sleeve"] = PL.sleeve_of(code, plans, L.get("sleeve") if L.get("sleeve") in ("core", "trade") else
+                                   ("core" if L.get("sleeve") == "candidate" else "trade"))
+        if L.get("held"):
+            value[L["sleeve"]] += (_f(L.get("shares")) or 0) * (_f(L.get("price")) or 0)
+    out = {}
+    for s in ("core", "trade"):
+        frac = _f((sc.get(s) or {}).get("budget_frac"))
+        budget = frac * TA if frac is not None and TA else None
+        out[s] = {"budget_frac": frac, "budget_yuan": round(budget) if budget is not None else None, "value_yuan": round(value[s]),
+                  "room_yuan": round(budget - value[s]) if budget is not None else None}
+    cash_room = cash - sz.get("cash_floor", 0) * (TA or 0)
+    pos_cap = sz.get("position_cap", 0.2) * TA if TA else 0
+    for code, L in limits.items():
+        price, lot = _f(L.get("price")), int(L.get("lot") or _lot(code))
+        room = out[L["sleeve"]]["room_yuan"]
+        L["sleeve_room_yuan"] = room
+        if not price or room is None:
+            continue
+        if room <= 0:
+            if (L.get("max_buy_qty") or 0) > 0 or not L.get("held"):
+                L["max_buy_qty"] = 0
+                L["max_buy_reason"] = (f"{SLEEVE_NAME[L['sleeve']]}额度已满（预算 {out[L['sleeve']]['budget_yuan']}，"
+                                       f"市值 {out[L['sleeve']]['value_yuan']}）：只卖不买（做T 不受影响）")
+            continue
+        if L.get("held"):
+            cap = _round_lot(room / price, lot)
+            if (L.get("max_buy_qty") or 0) > cap:
+                L["max_buy_qty"], L["max_buy_reason"] = cap, f"{SLEEVE_NAME[L['sleeve']]}余额 {room} 元（整手）"
+        else:
+            parts = {f"{SLEEVE_NAME[L['sleeve']]}余额": room, "可用现金（扣现金底线）": cash_room, "单只上限": pos_cap}
+            amt = min(parts.values())
+            L["max_buy_qty"] = _round_lot(amt / price, lot) if amt > 0 else 0
+            L["max_buy_reason"] = f"未持仓首仓：{min(parts, key=parts.get)} 三者取小（整手）"
     return out
 
 
@@ -320,18 +359,19 @@ def compute_premarket(trade_date, job_run_id=None) -> dict:
                       if i.get("sleeve") == "core"]}), name="risk_state")
 
     limits = build_limits(snap, levels, core_list, params)
+    from fw import plans as PL
+    watch_codes = {str(w.get("code")) for w in snap.get("watchlist") or []}
+    plan_res = PL.refresh(trade_date, snap.get("positions") or [], watch_codes, limits, {c["code"]: c for c in core_list}, job_run_id)
+    sleeves = apply_sleeve_rooms(limits, snap, (PL.snapshot(trade_date) or {}).get("plans") or {}, params)
+    pack.write_json("compute/sleeves.json", "sleeves", C.load_json_text(sleeves), name="sleeves", critical=False)
     pack.write_json("compute/limits.json", "levels", C.load_json_text({"levels": [
         {"code": k, "price": v["price"], "supports": [], "resistances": [], **{kk: vv for kk, vv in v.items() if kk not in ("code", "price")}}
         for k, v in limits.items()]}), name="limits", critical=True)
-
-    pack.write_json("compute/triggers_premarket.json", "triggers", C.load_json_text(
-        {"slot": "premarket", "triggers": _open_trade_obs(res.get("open_trades")), "open_trades": res.get("open_trades"),
-         "suppressed": []}), name="triggers_premarket")
     pack.write_json("compute/thesis_state.json", "thesis_state", C.load_json_text(_thesis_state(snap)), name="thesis_state")
     pack.write_json("compute/eval_summary.json", "eval_summary", C.load_json_text(_eval_summary(trade_date)), name="eval_summary")
     return {"positions": len(snap["positions"]), "core_items": len(core_list), "limits": len(limits),
             "core_enabled": bool(core_status.get("enabled")), "regime": (reg["market_regime"] or {}).get("regime"),
-            "pulse": (reg["pulse"] or {}).get("level")}
+            "pulse": (reg["pulse"] or {}).get("level"), "plans": plan_res, "sleeves": sleeves}
 
 
 # ---------------------------------------------------------------- 数据门
@@ -409,18 +449,18 @@ def compute_intraday(trade_date, slot, job_run_id=None, seen=None) -> dict:
                          "direction": "up" if pct > 0 else "down", "price": _f(p.get("price")), "zone": None,
                          "evidence": [f"持仓日内涨跌 {pct:+.2f}%"], "ev": None, "status": "new" if fresh else "seen",
                          "metrics": {"pct": pct}})
+    wprice = {str(w.get("code")): _f(w.get("price")) for w in snap.get("watchlist") or []}
+    pre_watch = (pack.read("compute/levels.json") or {}).get("watch_levels") or []
     levels = {"levels": [{"code": str(p.get("code")), "price": _f(p.get("price")), "sleeve": res.get("portfolio", {}).get("sleeves", {}).get(str(p.get("code")), "trade"),
                           "buy_room_yuan": None} for p in snap.get("positions") or []],
-              "watch_levels": [], "portfolio": res.get("portfolio") or {}}
+              "watch_levels": [{**w, "price": wprice.get(str(w["code"])) or w.get("price")} for w in pre_watch],
+              "portfolio": res.get("portfolio") or {}}
     core_status = cv.status(params, snap, C.compact_date(trade_date))
     core_list = core_items(core_status, snap, params)
     limits = build_limits(snap, levels, core_list, params)
-    # 交易仓盘中买入空间：沿用旧引擎 sizing 的结果（size_and_ev 已按现金/预算定量），取规则建议数量与上限较小者
-    for t in trig:
-        L = limits.get(t["code"])
-        if L and L["sleeve"] != "core" and t["direction"] == "buy_side":
-            L["max_buy_qty"] = max(L["max_buy_qty"], int(t.get("system_size") or 0))
-    doc = {"slot": slot, "triggers": trig, "open_trades": res.get("open_trades"),
+    from fw import plans as PL
+    apply_sleeve_rooms(limits, snap, (PL.snapshot(trade_date) or {}).get("plans") or {}, params)
+    doc = {"slot": slot, "triggers": trig,
            "suppressed": [{"code": s.get("code"), "type": s.get("type"), "status": s.get("status"), "reason": s.get("reason")}
                           for s in res.get("suppressed") or []]}
     tag = slot.replace(":", "")

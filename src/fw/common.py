@@ -34,8 +34,6 @@ SYSTEM_DEFAULTS = {
     "db_path": "data/fw.db",
     "backup_keep_days": 30,
     "prefect_api": "http://127.0.0.1:4200/api",
-    "deadlines": {"premarket": "10:00", "intraday_grace_min": 5, "close": "06:00+1", "weekly": "06:00+1",
-                  "maintenance": "23:59"},
     "decide_not_before": "08:45",
     "research": {"enabled": True, "max_questions": 5, "mcode_bin": "~/.minimax-code/bin/mcode",
                  "timeout": "5m", "max_steps": 12, "run_as_user": ""},

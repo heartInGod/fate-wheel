@@ -35,6 +35,9 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 
 | 做什么 | 命令 |
 |---|---|
+| 启动 / 重启服务 | `fate-wheel start`（server、worker 都没运行就启动，否则先 server 后 worker 依次重启并等健康检查；会中断正在运行的 flow） |
+| 关闭服务 | `fate-wheel stop`（先停 worker 再停 server） |
+| 打开控制台 | `fate-wheel view [--no-refresh]`（默认先 `fw console` 用本地缓存刷新数据，再用 Windows 默认浏览器打开 `web/console.html`） |
 | 今天跑得怎样 | `fw ctl status` |
 | 当天决策与校验结果 | `fw ctl decisions [--date D]` |
 | LLM 用量 | `fw ctl llm [--date D]` |
@@ -51,15 +54,18 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 | deployment | cron（Asia/Shanghai） | 截止时间 |
 |---|---|---|
 | premarket | 工作日 06:30（决策不早于 08:45） | 10:00 |
-| premarket_watchdog | 工作日 08:40：当天没有盘前运行记录就补触发一次 | — |
-| intraday | 9:30–11:30、13:00–15:00 每 15 分钟，共 17 个时点 | 计划时间后 5 分钟 |
+| premarket_watchdog | 工作日 08:40：当天没有盘前运行记录（running / completed）就补触发一次 | 09:20 |
+| intraday | 9:30–11:30、13:00–15:00 每 15 分钟，共 17 个时点；每个时点都调用模型 | 计划时间后 5 分钟（flow 超时 840 秒） |
 | close | 工作日 15:05 | 次日 06:00 |
 | weekly | 工作日 17:00，只在本周最后一个交易日执行 | 次日 06:00 |
+| stock_selection | 每周六 10:00，业务日期为上一交易日 | 当天 23:59 |
 | maintenance | 每天 20:00 | 当天 23:59 |
+
+- 守卫规则全部在 `config/guards.json`：每个 flow 依次检查 calendar → trade_date → window → dedup → precondition，任一不通过即跳过，各项结果写进 `job_runs.summary`；`--force` 只放行该 flow `force` 列表里的项。文件写错时 flow 直接报错，不静默放行。
 
 - 每个 deployment 同一时间只允许一个运行，新运行到点时上一个未结束则取消新的（CANCEL_NEW）。
 - worker 掉线期间错过的时点，恢复后会**全部补跑**（实测见方案附录 D.2）；每个 flow 第一步的截止时间守卫会跳过已过期的时点。
-- 节假日：`config/holidays.json` 的 `closed` 列表由人维护；另外每次运行会查 `market_status`。
+- 节假日：`config/holidays.json` 的 `closed` 列表由人维护；09:30 之后的运行另外查 `market_status`（开盘前指数行情还是上一交易日的，不能用来判断休市）。
 
 ## 5. 验证
 

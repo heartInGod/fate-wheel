@@ -1,0 +1,132 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/stock_verdict/v1",
+ "title": "stock_verdict",
+ "description": "逐股结论（v0.2 verdict 分支）：与 decision.actions[] 同构，另带执行计划批次与分析摘要",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "code",
+  "action",
+  "qty",
+  "reason",
+  "evidence",
+  "vs_system",
+  "confidence"
+ ],
+ "properties": {
+  "code": {
+   "type": "string"
+  },
+  "name": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "action": {
+   "enum": [
+    "buy",
+    "sell",
+    "t_pair",
+    "hold",
+    "no_add",
+    "watch"
+   ]
+  },
+  "sleeve": {
+   "enum": [
+    "core",
+    "trade",
+    null
+   ]
+  },
+  "qty": {
+   "type": "number",
+   "minimum": 0
+  },
+  "zone": {
+   "type": [
+    "array",
+    "null"
+   ],
+   "items": {
+    "type": "number"
+   },
+   "minItems": 2,
+   "maxItems": 2
+  },
+  "back_zone": {
+   "type": [
+    "array",
+    "null"
+   ],
+   "items": {
+    "type": "number"
+   },
+   "minItems": 2,
+   "maxItems": 2
+  },
+  "valid_until": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "confidence": {
+   "enum": [
+    "low",
+    "medium",
+    "high"
+   ]
+  },
+  "reason": {
+   "type": "string",
+   "maxLength": 400
+  },
+  "evidence": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 12
+  },
+  "vs_system": {
+   "enum": [
+    "agree",
+    "override",
+    "na"
+   ]
+  },
+  "override_reason": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "tranche": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "执行计划里本步对应的批次 id（e1/x1/t）"
+  },
+  "plan_flags": {
+   "type": "array",
+   "items": {
+    "enum": [
+     "overdue_exit",
+     "plan_pause",
+     "plan_resume"
+    ]
+   }
+  },
+  "analysis": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "maxLength": 600
+  }
+ }
+}

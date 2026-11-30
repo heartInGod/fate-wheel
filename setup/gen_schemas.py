@@ -186,6 +186,13 @@ S("decision_context", "给 LLM 的决策上下文包（结构化）；context_*.
 # ------------------------------------------------------------------ L3 决策
 
 ZONE = {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+TH_UPD = {"type": "object", "additionalProperties": False, "required": ["code", "premise_id", "status", "evidence"],
+          "properties": {"code": {"type": "string"}, "premise_id": {"type": "string"},
+                         "status": {"enum": ["成立", "存疑", "失效", "待核实"]},
+                         "evidence": {"type": "string", "maxLength": 400}, "source": STR}}
+ST_UPD = {"type": "object", "additionalProperties": False, "required": ["code", "stance", "reason"],
+          "properties": {"code": {"type": "string"}, "stance": {"type": "string", "maxLength": 300},
+                         "reason": {"type": "string", "maxLength": 300}}}
 S("decision", "模型的决策输出（唯一产出）", {
     "type": "object", "additionalProperties": False,
     "required": ["task", "trade_date", "market_view", "actions"],
@@ -211,23 +218,57 @@ S("decision", "模型的决策输出（唯一产出）", {
                 "reason": {"type": "string", "maxLength": 400},
                 "evidence": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
                 "vs_system": {"enum": ["agree", "override", "na"]},
-                "override_reason": STR}}},
-        "thesis_updates": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["code", "premise_id", "status", "evidence"],
-            "properties": {"code": {"type": "string"}, "premise_id": {"type": "string"},
-                           "status": {"enum": ["成立", "存疑", "失效", "待核实"]},
-                           "evidence": {"type": "string", "maxLength": 400}, "source": STR}}},
-        "stance_updates": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["code", "stance", "reason"],
-            "properties": {"code": {"type": "string"}, "stance": {"type": "string", "maxLength": 300},
-                           "reason": {"type": "string", "maxLength": 300}}}},
+                "override_reason": STR,
+                "tranche": {"type": ["string", "null"], "description": "执行计划里本步对应的批次 id（e1 / x1 / t）"},
+                "plan_flags": {"type": "array", "items": {"enum": ["overdue_exit", "plan_pause", "plan_resume"]}}}}},
+        "thesis_updates": {"type": "array", "items": TH_UPD},
+        "stance_updates": {"type": "array", "items": ST_UPD},
         "notify": {"type": "object", "additionalProperties": False,
                    "properties": {"send": {"type": "boolean"}, "priority": {"enum": ["low", "normal", "high"]}}},
         "experience_refs": {"type": "array", "items": {"type": "string"}},
         "log_markdown": {"type": ["string", "null"], "maxLength": 6000,
                          "description": "写入业务日志的分析正文（可选；不写则由系统按决策渲染）"}}})
 
-S("turn", "决策循环每一步的模型输出：请求数据，或提交决策（二选一）", {
+# ------------------------------------------------------------------ v0.2 分层信号
+LENS = {"type": "string", "pattern": r"^(market|security|select)\.[a-z0-9_]+$"}
+S("signal_card", "信号卡：一个 lens 对一个标的（或大盘）的确定性压缩结果；compression 只决定传多少信息，不决定是否分析", {
+    "type": "object", "required": ["id", "lens", "code", "as_of", "compression", "strength", "direction", "summary", "source_hash"],
+    "properties": {"id": {"type": "string"}, "lens": LENS, "code": STR, "name": STR, "as_of": STR,
+                   "compression": {"enum": ["unchanged", "brief", "full"]},
+                   "strength": {"type": "number", "minimum": 0, "maximum": 1},
+                   "direction": {"enum": ["positive", "negative", "neutral"]},
+                   "summary": {"type": "string", "maxLength": 400}, "facts": OBJN,
+                   "evidence_keys": {"type": "array", "items": {"type": "string"}},
+                   "raw_ref": STR, "source_hash": {"type": "string"}, "reason": STR, "prev_as_of": STR}})
+
+S("signal_cards", "一次运行（盘前 / 盘中时点 / 选股）生成的全部信号卡", {
+    "type": "object", "required": ["run_tag", "registry_version", "market", "securities"],
+    "properties": {"run_tag": {"type": "string"}, "registry_version": {"type": "integer"},
+                   "market": {"type": "array", "items": {"$ref": "https://fw.local/signal_card/v1"}},
+                   "securities": {"type": "object", "additionalProperties": {
+                       "type": "array", "items": {"$ref": "https://fw.local/signal_card/v1"}}},
+                   "stats": OBJN}})
+
+VERDICT = {
+    "type": "object", "additionalProperties": False,
+    "required": ["code", "action", "qty", "reason", "evidence", "vs_system", "confidence"],
+    "properties": {
+        "code": {"type": "string"}, "name": STR,
+        "action": {"enum": ["buy", "sell", "t_pair", "hold", "no_add", "watch"]},
+        "sleeve": {"enum": ["core", "trade", None]},
+        "qty": {"type": "number", "minimum": 0},
+        "zone": ZONE, "back_zone": ZONE, "valid_until": STR,
+        "confidence": {"enum": ["low", "medium", "high"]},
+        "reason": {"type": "string", "maxLength": 400},
+        "evidence": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "vs_system": {"enum": ["agree", "override", "na"]},
+        "override_reason": STR,
+        "tranche": {"type": ["string", "null"], "description": "执行计划里本步对应的批次 id（e1/x1/t）"},
+        "plan_flags": {"type": "array", "items": {"enum": ["overdue_exit", "plan_pause", "plan_resume"]}},
+        "analysis": {"type": ["string", "null"], "maxLength": 600}}}
+S("stock_verdict", "逐股结论（v0.2 verdict 分支）：与 decision.actions[] 同构，另带执行计划批次与分析摘要", VERDICT)
+
+S("turn", "决策循环每一步的模型输出：request 请求数据 / analyze 单 lens 分析 / verdict 逐股结论 / decision 全局决策 / selection 选股结论 / final 选股定稿", {
     "oneOf": [
         {"type": "object", "additionalProperties": False, "required": ["type", "requests", "why"],
          "properties": {"type": {"const": "request"}, "why": {"type": "string", "maxLength": 300},
@@ -235,8 +276,105 @@ S("turn", "决策循环每一步的模型输出：请求数据，或提交决策
                             "type": "object", "additionalProperties": False, "required": ["id", "fn", "args"],
                             "properties": {"id": {"type": "string", "pattern": "^r[0-9]{1,3}$"},
                                            "fn": {"type": "string"}, "args": {"type": "object"}}}}}},
+        {"type": "object", "additionalProperties": False, "required": ["type", "analyses", "why"],
+         "properties": {"type": {"const": "analyze"}, "why": {"type": "string", "maxLength": 300},
+                        "analyses": {"type": "array", "minItems": 1, "maxItems": 3, "items": {
+                            "type": "object", "additionalProperties": False, "required": ["lens", "code"],
+                            "properties": {"lens": LENS, "code": {"type": ["string", "null"]}}}}}},
+        {"type": "object", "additionalProperties": False, "required": ["type", "verdicts"],
+         "properties": {"type": {"const": "verdict"},
+                        "verdicts": {"type": "array", "minItems": 1, "maxItems": 30,
+                                     "items": {"$ref": "https://fw.local/stock_verdict/v1"}},
+                        "thesis_updates": {"type": "array", "items": TH_UPD},
+                        "stance_updates": {"type": "array", "items": ST_UPD}}},
         {"type": "object", "additionalProperties": False, "required": ["type", "decision"],
-         "properties": {"type": {"const": "decision"}, "decision": {"$ref": "https://fw.local/decision/v1"}}}]})
+         "properties": {"type": {"const": "decision"}, "decision": {"$ref": "https://fw.local/decision/v1"}}},
+        {"type": "object", "additionalProperties": False, "required": ["type", "verdicts"],
+         "properties": {"type": {"const": "selection"},
+                        "verdicts": {"type": "array", "minItems": 1, "maxItems": 400,
+                                     "items": {"$ref": "https://fw.local/selection_verdict/v1"}}}},
+        {"type": "object", "additionalProperties": False, "required": ["type", "final"],
+         "properties": {"type": {"const": "final"}, "final": {"$ref": "https://fw.local/selection_final/v1"}}}]})
+
+# ------------------------------------------------------------------ v0.7 周度选股 / 执行计划
+S("universe", "全市场 A 股列表（all_a_shares）与基础过滤结果（screen_base）", {
+    "type": "object", "required": ["source", "stale", "rows"],
+    "properties": {"source": {"type": "string"}, "stale": {"type": "boolean"}, "as_of": STR, "snapshot": STR,
+                   "count": {"type": "integer"},
+                   "rows": {"type": "array", "items": {"type": "object", "required": ["code", "name"],
+                                                       "properties": {"code": CODE, "name": {"type": "string"},
+                                                                      "price": NUM, "pct": NUM, "turnover_rate": NUM,
+                                                                      "amount": NUM, "float_mv": NUM, "total_mv": NUM,
+                                                                      "pe_ttm": NUM, "pb": NUM, "industry": STR}}},
+                   "rejected": ARRN, "rules": OBJN, "errors": ARRN}})
+
+S("selection_signal_card", "选股信号卡（每只候选一张，含各 select.* lens 的事实与压缩档位）", {
+    "type": "object", "required": ["id", "code", "name", "as_of", "compression", "strength", "lenses"],
+    "properties": {"id": {"type": "string"}, "code": CODE, "name": {"type": "string"}, "industry": STR, "as_of": STR,
+                   "compression": {"enum": ["unchanged", "brief", "full"]},
+                   "strength": {"type": "number", "minimum": 0, "maximum": 1},
+                   "weekly_return_pct": NUM, "return_4w_pct": NUM, "position_pct_from_high": NUM,
+                   "turnover_ratio_vs_ma20": NUM, "fund_turn": {"type": ["boolean", "null"]}, "sector_rank": NUM,
+                   "lenses": {"type": "object", "additionalProperties": {"$ref": "https://fw.local/signal_card/v1"}},
+                   "evidences": {"type": "array", "items": {"type": "string"}}, "risk_flags": ARRN}})
+
+PLAN_SEED = {"type": ["object", "null"], "additionalProperties": False,
+             "properties": {"target_position_yuan": {"type": ["number", "null"], "minimum": 0},
+                            "entry_tranches": {"type": "integer", "minimum": 1, "maximum": 4},
+                            "t_pair_enabled": {"type": "boolean"},
+                            "exit_tranches": {"type": "integer", "minimum": 1, "maximum": 3}}}
+S("selection_verdict", "选股逐只结论：drill=需要下钻资金/公告/资料后再定（只在初筛阶段用）", {
+    "type": "object", "additionalProperties": False, "required": ["code", "decision", "reason"],
+    "properties": {"code": CODE, "name": STR,
+                   "decision": {"enum": ["select", "reject", "watch", "drill"]},
+                   "sleeve": {"enum": ["core", "trade", None]},
+                   "horizon_months": {"type": ["integer", "null"], "minimum": 1, "maximum": 12},
+                   "expected_return_pct": NUM, "entry_zone": ZONE, "plan_seed": PLAN_SEED,
+                   "confidence": {"enum": ["low", "medium", "high", None]},
+                   "reason": {"type": "string", "maxLength": 300},
+                   "evidence": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+                   "risk_flags": {"type": "array", "items": {"type": "string", "maxLength": 120}, "maxItems": 6}}})
+
+PICK = {"type": "object", "additionalProperties": False, "required": ["code", "reason"],
+        "properties": {"code": CODE, "reason": {"type": "string", "maxLength": 200}}}
+S("selection_final", "选股定稿：两仓各自的入选名单（按优先级排序）", {
+    "type": "object", "additionalProperties": False, "required": ["summary", "core", "trade"],
+    "properties": {"summary": {"type": "string", "maxLength": 1200},
+                   "core": {"type": "array", "items": PICK, "maxItems": 30},
+                   "trade": {"type": "array", "items": PICK, "maxItems": 30},
+                   "log_markdown": {"type": ["string", "null"], "maxLength": 6000}}})
+
+S("watchlist_history", "一次周度选股的完整留痕：候选、逐只结论、入选/淘汰、两仓额度", {
+    "type": "object", "required": ["select_date", "trade_date", "universe", "selected", "verdicts"],
+    "properties": {"select_date": {"type": "string"}, "trade_date": {"type": "string"}, "universe": OBJ,
+                   "candidates": {"type": "integer"}, "drilled": {"type": "integer"},
+                   "verdicts": ARR, "selected": ARR, "removed": ARR, "kept_out": ARRN,
+                   "sleeves": OBJN, "summary": STR, "llm": OBJN}})
+
+TRANCHE = {"type": "object", "required": ["id", "status"],
+           "properties": {"id": {"type": "string"}, "target_yuan": NUM, "zone": ZONE, "trigger": STR,
+                          "at_return_pct": NUM, "sell_pct": NUM, "date": STR, "qty": NUM, "price": NUM,
+                          "status": {"enum": ["pending", "filled", "partial", "paused", "skipped"]}}}
+PLAN = {"type": "object", "required": ["code", "sleeve", "horizon_months", "status", "entry", "exit", "t_pair", "plan_version"],
+        "properties": {"code": CODE, "name": STR, "sleeve": {"enum": ["core", "trade"]},
+                       "horizon_months": {"type": "integer", "minimum": 1, "maximum": 12},
+                       "start_date": STR, "horizon_end_date": STR, "expected_return_pct": NUM,
+                       "target_position_yuan": NUM, "source": STR,
+                       "status": {"enum": ["planning", "building", "holding", "exiting", "closed"]},
+                       "entry": {"type": "object", "required": ["tranches"],
+                                 "properties": {"average_cost": NUM, "filled_yuan": NUM, "filled_pct": NUM,
+                                                "tranches": {"type": "array", "items": TRANCHE}}},
+                       "t_pair": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "rule": STR,
+                                                                   "max_frac": NUM, "last_done": STR}},
+                       "exit": {"type": "object", "required": ["tranches"],
+                                "properties": {"trigger": STR, "tranches": {"type": "array", "items": TRANCHE}}},
+                       "plan_version": {"type": "integer", "minimum": 1}, "last_review": STR,
+                       "closed_reason": STR, "notes": ARRN}}
+S("execution_plan", "执行计划：台账（data/portfolio/holding_horizon.json）与每日快照（compute/execution_plan.json，带由成交推导的状态与进度）", {
+    "type": "object", "required": ["plans"],
+    "properties": {"as_of": STR, "updated_at": STR,
+                   "plans": {"type": "object", "additionalProperties": PLAN},
+                   "sleeves": OBJN}})
 
 S("research", "联网检索结果（mcode exec 输出）", {
     "type": "object", "required": ["question", "conclusion", "evidence", "sources"],

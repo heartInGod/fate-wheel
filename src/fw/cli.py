@@ -165,7 +165,11 @@ def cmd_ctl(a):
         _need_venv()
         if a.local:
             from fw.flows import flows as F
-            _p(getattr(F, flow_name)(**params))
+            from fw.flows import selection as FS
+            fn = getattr(F, flow_name, None) or getattr(FS, flow_name)
+            if flow_name == "stock_selection":
+                params.pop("decide_llm", None)
+            _p(fn(**params))
         else:
             from prefect.deployments import run_deployment
             fr = run_deployment(f"{flow_name}/{flow_name}", parameters=params, timeout=0)

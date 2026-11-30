@@ -1,0 +1,42 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://fw.local/signal_cards/v1",
+ "title": "signal_cards",
+ "description": "一次运行（盘前 / 盘中时点 / 选股）生成的全部信号卡",
+ "type": "object",
+ "required": [
+  "run_tag",
+  "registry_version",
+  "market",
+  "securities"
+ ],
+ "properties": {
+  "run_tag": {
+   "type": "string"
+  },
+  "registry_version": {
+   "type": "integer"
+  },
+  "market": {
+   "type": "array",
+   "items": {
+    "$ref": "https://fw.local/signal_card/v1"
+   }
+  },
+  "securities": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "array",
+    "items": {
+     "$ref": "https://fw.local/signal_card/v1"
+    }
+   }
+  },
+  "stats": {
+   "type": [
+    "object",
+    "null"
+   ]
+  }
+ }
+}

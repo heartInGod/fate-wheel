@@ -120,7 +120,7 @@ def save_llm_call(conn, rec: dict) -> str:
     rec.setdefault("created_at", C.iso())
     cols = ["id", "run_id", "task", "trade_date", "provider", "model", "steps", "requests", "invalid_outputs", "revisions",
             "input_tokens", "output_tokens", "cache_read_tokens", "cost_usd", "latency_ms", "status", "error",
-            "transcript_path", "created_at"]
+            "transcript_path", "created_at", "stage"]
     conn.execute(f"INSERT OR REPLACE INTO llm_calls({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                  tuple(rec.get(c) for c in cols))
     return rec["id"]

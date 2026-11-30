@@ -141,24 +141,22 @@ def build_review_context(trade_date, task="review") -> dict:
                 key = f"core.{c['code']}"
                 ev.add(key)
                 L.append(f"- [{key}] {c.get('name')} {c['code']} 分区 {c.get('zone_name')} 目标 {c.get('target')} 空间 {c.get('upside_pct')}%")
+        from fw import plans as PL
+        snap = (PL.snapshot(d) or {}).get("plans") or {}
+        if snap:
+            L.append("")
+            L.append("## 执行计划（两仓 1:1；兑现进度与到期情况，超阈值未卖的须说明）")
+            for code, p in snap.items():
+                lines, keys = PL.render(code, p)
+                ev |= keys
+                L.append(f"### {p.get('name') or code} {code}")
+                L += lines
     md = "\n".join(L) + "\n"
     doc = {"task": task, "trade_date": d, "slot": None, "run": {"degraded": [], "late": False, "as_of": C.iso()},
            "blocks": {}, "limits": {}, "evidence_index": sorted(ev)}
     pack.write_json(f"compute/context_{task}.json", "decision_context", doc, name=f"context_{task}", critical=False)
     pack.write_md(f"compute/context_{task}.md", md, front={"task": task, "sha256": C.sha256_text(md)}, name=f"context_{task}_md")
     return {"chars": len(md), "decisions": len(decs), "evaluations": len(evals)}
-
-
-def is_last_trading_day_of_week(trade_date) -> bool:
-    d = dt.date.fromisoformat(C.norm_date(trade_date))
-    if d.weekday() == 4:
-        return True
-    hol = C.load_json(os.path.join(C.CONFIG_DIR, "holidays.json"), {}) or {}
-    days = set(hol.get("closed") or [])
-    nxt = d + dt.timedelta(days=1)
-    while nxt.weekday() < 5 and nxt.isoformat() in days:
-        nxt += dt.timedelta(days=1)
-    return nxt.weekday() >= 5
 
 
 def legacy_core_review(trade_date) -> dict:

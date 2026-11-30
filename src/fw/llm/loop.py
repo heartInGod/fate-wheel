@@ -1,7 +1,8 @@
-"""决策循环（第 5.2.4 节）：模型每步只输出一个 fw/turn JSON —— request（请求数据）或 decision（提交决策）。
+"""决策循环（第 5.2.4 节）：模型每步只输出一个 fw/turn JSON。
 
-系统：解析 + schema 校验 → request 则执行只读函数并把结果作为观察返回；decision 则交校验器，
-通过/裁剪即结束，拒绝则把原因作为观察返回（最多修改 3 次）。不传 tools 参数。
+- request：执行只读函数，结果作为观察返回；analyze：按 lens 调分析器（LLM），分析卡作为观察返回；
+- 终止分支（由调用方指定：decision 全局决策 / verdict 逐股结论 / selection 选股结论 / final 选股定稿）：交校验器，
+  通过/裁剪即结束，拒绝则把原因作为观察返回（最多修改 max_revisions 次）。不传 tools 参数。
 
 上限：步数（每次模型调用一步，默认 20）、时长、累计 token、单次输入 token；连续 3 次格式不合格判失败。
 transcript 逐步写 logs/<日>/llm/<run_id>.json，可离线重放。
@@ -117,8 +118,12 @@ class Transcript:
 
 
 def run_decision_loop(*, client: BaseClient, system: str, context_md: str, runner, validate, limits: Limits,
-                      transcript_path: str | None = None, meta: dict | None = None, budget_check=None) -> LoopResult:
-    """validate(decision_dict) -> ValidationResult（有 accepted / feedback 属性）。"""
+                      transcript_path: str | None = None, meta: dict | None = None, budget_check=None,
+                      terminal: tuple = ("decision",), on_analyze=None) -> LoopResult:
+    """validate(payload) -> ValidationResult（有 accepted / feedback 属性）。
+
+    terminal：本阶段接受的终止分支（decision / verdict / selection / final）；payload 为 decision / final 的内容，
+    verdict / selection 为整个 turn。on_analyze(analyses) -> list[dict]：analyze 分支的执行器（None 表示本阶段不支持）。"""
     tr = Transcript(transcript_path, {**(meta or {}), "limits": limits.__dict__, "functions": runner.names()})
     msgs = [{"role": "user", "content": context_md}]
     usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "latency_ms": 0, "calls": 0}
@@ -167,6 +172,19 @@ def run_decision_loop(*, client: BaseClient, system: str, context_md: str, runne
                                                              hint="只输出一个 JSON 对象，不要代码块或说明文字；字段名用英文")})
                 continue
             invalid_streak = 0
+            if turn["type"] not in ("request", "analyze") + tuple(terminal) or (turn["type"] == "analyze" and not on_analyze):
+                invalid_total += 1
+                rec["parse_error"] = f"本阶段不接受 {turn['type']}"
+                tr.add(**rec)
+                allowed = ["request"] + (["analyze"] if on_analyze else []) + list(terminal)
+                msgs.append({"role": "user", "content": _obs(step, remaining, error=f"本阶段只接受 type={'/'.join(allowed)}")})
+                continue
+            if turn["type"] == "analyze":
+                results = on_analyze(turn["analyses"])
+                rec.update(type="analyze", why=turn.get("why"), results=[{k: v for k, v in r.items() if k != "analysis"} for r in results])
+                tr.add(**rec)
+                msgs.append({"role": "user", "content": _obs(step, remaining, analyses=results)})
+                continue
             if turn["type"] == "request":
                 results = [runner.execute(r) for r in turn["requests"]]
                 n_req += len(turn["requests"])
@@ -175,10 +193,10 @@ def run_decision_loop(*, client: BaseClient, system: str, context_md: str, runne
                 tr.add(**rec)
                 msgs.append({"role": "user", "content": _obs(step, remaining, results=results)})
                 continue
-            decision = turn["decision"]
+            decision = turn.get("decision") or turn.get("final") or turn
             vr = validate(decision)
             last_valid = (decision, vr)
-            rec.update(type="decision", validation={"accepted": vr.accepted, "counts": vr.counts, "feedback": vr.feedback})
+            rec.update(type=turn["type"], validation={"accepted": vr.accepted, "counts": vr.counts, "feedback": vr.feedback})
             tr.add(**rec)
             if vr.accepted or revisions >= limits.max_revisions:
                 status = "ok" if vr.accepted else "partial"
@@ -187,7 +205,7 @@ def run_decision_loop(*, client: BaseClient, system: str, context_md: str, runne
                                   history=tr.data["steps"])
             revisions += 1
             msgs.append({"role": "user", "content": _obs(step, remaining, rejected=vr.feedback,
-                                                         hint="被拒绝的条目请修改或删除后重新提交完整 decision；通过的条目保持不变")})
+                                                         hint=f"被拒绝的条目请修改或删除后重新提交完整 {turn['type']}；通过的条目保持不变")})
         raise StepLimitExceeded(f"超过 {limits.max_steps} 步仍未提交合格决策")
     except LoopError as e:
         err = f"{e.kind}: {e}"

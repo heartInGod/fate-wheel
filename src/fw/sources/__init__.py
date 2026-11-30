@@ -6,7 +6,7 @@
 
 所有接口返回 list/dict（可直接 json 序列化）；失败抛 DataSourceError。
 """
-from . import announcements, archive, capital, commodity, fund, news, profile, quotes, snapshot as _snap
+from . import announcements, archive, batch, capital, commodity, fund, news, profile, quotes, universe, snapshot as _snap
 from ._http import DataSourceError, normalize
 from .holdings import account, holdings
 from . import thesis as _thesis
@@ -92,6 +92,25 @@ INTERFACES = {
                   "商品 / 行业价格品种", "ids=品种ID列表（可选，默认全部；thesis.py link 查看可选）",
                   "品种名、单位、最新值及日期、1日/1周/1月变化%、近30天高低、最近6个点（钨精矿/APT、沪铝/沪铜/原油/碳酸锂/集运/沪金、布油/WTI/美气、BDI）"),
     "account": (account, "持仓", "本地 account.csv", "-", "无", "总资产、总市值、可用资金、浮动盈亏、仓位"),
+    "all_a_shares": (universe.all_a_shares, "选股", "东方财富 push2 clist，失败回退新浪行情中心 hs_a；都失败读 cache/universe/ 快照（stale=true）",
+                     "沪深 A 股", "include_etf=false",
+                     "{source, stale, as_of, rows[代码、名称、市场、现价、涨跌幅、换手率、成交额(元)、总/流通市值(元)、PE TTM、PB、行业]}"),
+    "screen_base": (universe.screen_base, "选股", "本地计算", "all_a_shares 的行", "rows, rules=signals/universe.json 的 screen",
+                    "{candidates, rejected[{code, reason}]}：ST / 北交所 / 停牌 / 市值 / 成交额过滤（只控制候选规模）"),
+    "by_industry": (universe.by_industry, "选股", "新浪行业节点", "A股", "name=行业名", "成分股 [{code, name}]"),
+    "by_concept": (universe.by_concept, "选股", "新浪概念节点", "A股", "name=概念名", "成分股 [{code, name}]"),
+    "kline_batch": (batch.kline_batch, "批量", "本地缓存 → 腾讯 / 东财 push2his 交替", "A股/ETF",
+                    "codes, count=60, adjust=qfq, end=YYYYMMDD", "{rows: {代码: 日K}, errors, from_cache}"),
+    "fund_flow_batch": (batch.fund_flow_batch, "批量", "新浪 MoneyFlow，失败回退东财 push2his", "A股/ETF",
+                        "codes, days=10", "{rows: {代码: 近N日主力净额}, errors}"),
+    "margin_batch": (batch.margin_batch, "批量", "东方财富数据中心 RPTA_WEB_RZRQ_GGMX（按交易日整页）", "沪深两融标的",
+                     "codes, days=5", "{rows: {代码: 近N日融资余额/净买入}, errors, dates}"),
+    "announcements_batch": (batch.announcements_batch, "批量", "archive.sync_announcements + read_announcements", "A股/港股",
+                            "codes, days=7", "{rows: {代码: 近N天公告}, errors}"),
+    "profile_batch": (batch.profile_batch, "批量", "archive.sync_profiles", "A股/港股/ETF", "codes",
+                      "{rows: {代码: updated/skipped}, errors}"),
+    "index_window": (batch.index_window, "批量", "腾讯 / 东财日 K", "上证、深成、创业板、沪深300", "days=40",
+                     "{indices[{symbol, name, rows: 日K含成交量}], errors}"),
     "snapshot": (_snap.snapshot, "汇总", "组合以上接口", "全部持仓",
                  "mode=premarket|intraday",
                  "premarket：开市状态、指数、账户、每只持仓的行情+盈亏+技术位+近5日资金流+两融+近3日公告+新增公告+新闻、"
