@@ -129,6 +129,21 @@ def send_feishu(cfg, text):
     return True, f"飞书已发送给 {oid}"
 
 
+def send(cfg, text, channel=None):
+    """统一发送：先把正文里的股票代码标注成「名称[代码]」（fw.util.names），再按渠道发送。返回 (是否成功, 说明)。"""
+    try:
+        from fw.util import names
+        text = names.annotate(text)
+    except Exception:  # noqa: BLE001  标注失败不影响发送
+        pass
+    channel = channel or cfg.get("channel")
+    if channel == "wechat":
+        return send_wechat(cfg, text)
+    if channel == "feishu":
+        return send_feishu(cfg, text)
+    return False, f"未知通知渠道：{channel}（应为 wechat / feishu）"
+
+
 def _which(name):
     from shutil import which
     return which(name)
@@ -192,13 +207,10 @@ def main(argv=None):
         return 2
 
     channel = args.channel or cfg.get("channel")
-    if channel == "wechat":
-        ok, info = send_wechat(cfg, text)
-    elif channel == "feishu":
-        ok, info = send_feishu(cfg, text)
-    else:
+    if channel not in ("wechat", "feishu"):
         print(f"未知通知渠道：{channel}（应为 wechat / feishu）", file=sys.stderr)
         return 2
+    ok, info = send(cfg, text, channel)
 
     print(info if ok else f"通知未发送：{info}", file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1

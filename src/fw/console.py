@@ -76,13 +76,15 @@ def _notify_cn(raw: str) -> str:
 
 def load_logs():
     """data/report/yyyyMMdd.md → 每天的原文 + 按 `## HH:MM 标题` 切分的段落；并抽取操作建议/提醒记录。"""
+    from fw.util import names as NM
     days, alerts = [], []
+    nmap = NM.name_map()
     for path in sorted(glob.glob(os.path.join(ROOT, "data", "report", "*.md")), reverse=True):
         m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})\.md", os.path.basename(path))
         if not m:
             continue
         date = "-".join(m.groups())
-        text = _read(path) or ""
+        text = NM.annotate(_read(path) or "", nmap)   # 展示时把股票代码标注成「名称[代码]」，不改原文件
         sections, cur = [], None
         for line in text.splitlines():
             h = _SEC.match(line)

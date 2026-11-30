@@ -30,12 +30,7 @@ def _send(text) -> tuple[bool, str, str]:
     from fw import notify as N
     cfg = N.load_config()
     ch = cfg.get("channel")
-    if ch == "feishu":
-        ok, info = N.send_feishu(cfg, text)
-    elif ch == "wechat":
-        ok, info = N.send_wechat(cfg, text)
-    else:
-        ok, info = False, f"未知通知渠道 {ch}"
+    ok, info = N.send(cfg, text, ch)
     return ok, info, ch or "?"
 
 
