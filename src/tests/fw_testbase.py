@@ -24,9 +24,15 @@ class TempEnv(unittest.TestCase):
         self._old = {k: os.environ.get(k) for k in ("FW_SYSTEM_CONFIG", "FW_DB")}
         os.environ["FW_SYSTEM_CONFIG"] = self.cfg_path
         os.environ.pop("FW_DB", None)
+        from pathlib import Path
+        from fw.util import logroll
+        self._logs = logroll.SYS_LOGS
+        logroll.SYS_LOGS = Path(self.tmp) / "logs"   # sched.log 等按天日志写临时目录，不混进线上 logs/
 
     def tearDown(self):
         import shutil
+        from fw.util import logroll
+        logroll.SYS_LOGS = self._logs
         for k, v in self._old.items():
             if v is None:
                 os.environ.pop(k, None)
