@@ -1,4 +1,4 @@
-"""fate-wheel start / stop / view：只测分派与启停顺序（systemctl 全部 mock，不动真实服务）。"""
+"""fw start / stop / view：只测分派与启停顺序（systemctl 全部 mock，不动真实服务）。"""
 import os
 import sys
 import unittest

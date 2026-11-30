@@ -1,4 +1,4 @@
-"""服务启停与控制台：`fate-wheel start | stop | view`（等价于 `fw start | stop | view`）。
+"""服务启停与控制台：`fw start | stop | view`。
 
   start          启动 Prefect server + worker（systemd 系统服务）；已经在运行就重启，然后等 server 健康检查通过
   stop           关闭服务（先停 worker，再停 server）

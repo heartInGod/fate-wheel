@@ -35,9 +35,9 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 
 | 做什么 | 命令 |
 |---|---|
-| 启动 / 重启服务 | `fate-wheel start`（server、worker 都没运行就启动，否则先 server 后 worker 依次重启并等健康检查；会中断正在运行的 flow） |
-| 关闭服务 | `fate-wheel stop`（先停 worker 再停 server） |
-| 打开控制台 | `fate-wheel view [--no-refresh]`（默认先 `fw console` 用本地缓存刷新数据，再用 Windows 默认浏览器打开 `web/console.html`） |
+| 启动 / 重启服务 | `fw start`（server、worker 都没运行就启动，否则先 server 后 worker 依次重启并等健康检查；会中断正在运行的 flow） |
+| 关闭服务 | `fw stop`（先停 worker 再停 server） |
+| 打开控制台 | `fw view [--no-refresh]`（默认先 `fw console` 用本地缓存刷新数据，再用 Windows 默认浏览器打开 `web/console.html`） |
 | 今天跑得怎样 | `fw ctl status` |
 | 当天决策与校验结果 | `fw ctl decisions [--date D]` |
 | LLM 用量 | `fw ctl llm [--date D]` |

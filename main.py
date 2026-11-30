@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fate-wheel 统一入口：python3 main.py <命令> [参数...]（WSL 里用包装命令 `fw <命令>`）。
 
-服务（也可用 `fate-wheel <命令>`）：
+服务：
   fw start                             启动服务（Prefect server + worker）；已在运行则重启
   fw stop                              关闭服务
   fw view [--no-refresh]               打开控制台 web/console.html（默认先用本地缓存刷新数据）

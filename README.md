@@ -60,15 +60,15 @@ docs/                方案、业务规则、数据接口
 
 ```bash
 bash setup/install.sh --systemd     # 依赖、数据库、Prefect server/worker、注册部署、fw 包装命令
-fate-wheel start                    # 启动服务（Prefect server + worker）；已在运行则重启
-fate-wheel stop                     # 关闭服务
-fate-wheel view                     # 打开控制台（先用本地缓存刷新数据）
+fw start                            # 启动服务（Prefect server + worker）；已在运行则重启
+fw stop                             # 关闭服务
+fw view                             # 打开控制台（先用本地缓存刷新数据）
 fw ctl status                       # 今天的运行、通知、LLM 用量、部署与 worker
 fw ctl run premarket --force        # 手动跑一次盘前
 fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fate-wheel view`，或双击 `web/console.html`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）。`fate-wheel` 与 `fw` 是同一个包装命令。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`，或双击 `web/console.html`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。
