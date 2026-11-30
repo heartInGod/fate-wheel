@@ -1,5 +1,5 @@
 /* fate-wheel 控制台页面逻辑（入口 web/console.html）。 */
-/* 数据全部经网页服务 fw-web 的接口按页签读取：GET /api/console/<portfolio|watch|core|logs|operations>，
+/* 数据全部经后台 fw-daemon 的接口按页签读取：GET /api/console/<portfolio|watch|core|logs|operations>，
    后端每次请求现读台账 / 数据库 / 缓存（src/fw/console.py）。各页签返回的字段合并进全局 D。
    切换页签和每分钟会带 If-None-Match 重新请求当前页签用到的数据，返回 304（没变化）就不重画。 */
 const D = {};
@@ -23,7 +23,7 @@ async function fetchSections(names){
 async function loadConsoleData(){
   const view = document.getElementById('view');
   if(location.protocol === 'file:'){
-    view.innerHTML = '<div class="card empty"><b>需要通过网页服务打开</b>控制台数据由网页服务 fw-web 按请求读取。请在 WSL 里运行 <code>fw start</code>，再用 <code>fw view</code> 打开（http://localhost:8765/web/console.html）。</div>';
+    view.innerHTML = '<div class="card empty"><b>需要通过网页服务打开</b>控制台数据由后台 fw-daemon 按请求读取。请在 WSL 里运行 <code>fw start</code>，再用 <code>fw view</code> 打开（http://localhost:8765/web/console.html）。</div>';
     return false;
   }
   view.innerHTML = '<div class="card section empty">读取中…</div>';
@@ -32,7 +32,7 @@ async function loadConsoleData(){
     return true;
   }catch(e){
     view.innerHTML = '<div class="card empty"><b>数据加载失败</b>' + String(e && e.message || e) +
-      '<br>请确认网页服务在运行（<code>fw start</code>），服务日志：<code>journalctl -u fw-web -n 50</code>。</div>';
+      '<br>请确认后台在运行（<code>fw start</code>），服务日志：<code>journalctl -u fw-daemon -n 50</code>。</div>';
     return false;
   }
 }

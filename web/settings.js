@@ -1,5 +1,5 @@
-/* 两个页签（需经网页服务 fw-web 打开，http://localhost:8765；双击 file:// 打开只显示提示）：
-   #service          服务运维：服务状态、今天的运行、手动触发 flow、重启服务
+/* 两个页签（需经后台 fw-daemon 打开，http://localhost:8765；双击 file:// 打开只显示提示）：
+   #service          服务运维：后台状态、调度表（下次触发 / 暂停 / 运行中）、今天的运行与步骤、手动触发、暂停 / 恢复定时
    #settings/<name>  系统配置：编辑 config/ data/config/ signals/ 下的配置
    写操作带请求头 X-FW-Console: 1（服务端据此拒绝其他网站发起的请求）。 */
 (function () {
@@ -22,7 +22,7 @@
   }
 
   function cantConnect(view, e) {
-    view.innerHTML = `<div class="card section empty"><b>连不上网页服务</b>${esc(e.message)}。请确认 <code>fw start</code> 已运行（fw-web 服务）。</div>`;
+    view.innerHTML = `<div class="card section empty"><b>连不上后台</b>${esc(e.message)}。请确认 <code>fw start</code> 已运行（fw-daemon 服务）。</div>`;
   }
 
   function out(id, text, bad) {
@@ -32,90 +32,121 @@
 
   /* ================================================================ 服务运维 */
 
-  const FLOW_NAMES = {premarket: '盘前分析', intraday: '盘中分析', close: '收盘复盘', weekly: '周报', stock_selection: '周度选股', maintenance: '维护'};
-  const RUN_CN = {completed: '完成', failed: '失败', running: '运行中', skipped: '跳过'};
-  const RUN_TAG = {completed: 'ok', failed: 'new', running: 'warn'};
+  const FLOW_NAMES = {premarket: '盘前分析', premarket_watchdog: '盘前兜底', intraday: '盘中分析', close: '收盘复盘', weekly: '周报',
+    stock_selection: '周度选股', maintenance: '维护'};
+  const RUN_CN = {completed: '完成', failed: '失败', running: '运行中', skipped: '跳过', crashed: '中断'};
+  const RUN_TAG = {completed: 'ok', failed: 'new', running: 'warn', crashed: 'new'};
+  const TRIG_CN = {cron: '定时', catchup: '补偿', watchdog: '兜底', manual: '命令行', console: '控制台'};
 
   function statusHtml(s) {
-    const rs = s.restart || {};
-    return `<h3>服务状态 <span class="hint">运行模式 <b>${esc(s.mode)}</b> · ${esc(s.service)}</span></h3>
-      ${s.running && s.running.length ? `<div class="errs" style="margin:6px 0">正在运行：${s.running.map(esc).join('、')}（重启会中断它们）</div>` : ''}
-      ${rs.running ? '<div class="errs" style="margin:6px 0">正在重启服务…</div>' : rs.result ? `<div class="small muted">上次重启 ${esc((rs.result.at || '').slice(11, 19))}：${rs.result.rc === 0 ? '成功' : '失败'} · ${esc(rs.result.service)}</div>` : ''}`;
+    const d = s.daemon || {};
+    const busy = (d.jobs || []).filter(j => j.running);
+    return `<h3>后台状态 <span class="hint">运行模式 <b>${esc(s.mode)}</b> · ${d.pid ? `fw-daemon pid ${esc(d.pid)} · 启动于 ${esc((d.started_at || '').slice(5, 16).replace('T', ' '))} · 线程池 ${esc(d.threads)}` : '后台对象不可用'}${d.scheduler === false ? ' · <b>调度器未运行</b>' : ''}</span></h3>
+      ${busy.length ? `<div class="errs" style="margin:6px 0">正在运行：${busy.map(j => esc((FLOW_NAMES[j.job] || j.job) + '（' + j.running + '）')).join('、')}</div>` : ''}
+      ${(d.catchups || []).length ? `<div class="small muted">启动补偿：${d.catchups.map(c => esc(`${c.job} ${c.scheduled_at.slice(5).replace('T', ' ')}（${c.why}）`)).join('、')}</div>` : ''}`;
+  }
+
+  function jobsHtml(s) {
+    const rows = ((s.daemon || {}).jobs || []).map(j => `<tr><td class="l" title="${esc(j.desc)}">${esc(FLOW_NAMES[j.job] || j.job)}</td>
+      <td>${j.paused ? '<span class="tag new">已暂停</span>' : esc((j.next_run || '-').slice(5, 16).replace('T', ' '))}</td>
+      <td class="l">${j.running ? '<span class="tag warn">运行中</span>' : ''}</td>
+      <td><button class="btn" data-pause="${esc(j.job)}" data-paused="${j.paused ? 1 : 0}">${j.paused ? '恢复定时' : '暂停定时'}</button></td></tr>`).join('');
+    return `<table><thead><tr><th class="l">作业</th><th>下次触发</th><th class="l">状态</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="empty">没有调度信息</td></tr>'}</tbody></table>`;
   }
 
   function runsHtml(s) {
-    const rows = (s.runs || []).slice(-12).reverse().map(r => `<tr><td class="l">${esc(FLOW_NAMES[r.flow] || r.flow)}</td><td>${esc((r.scheduled_at || '').slice(11, 16))}</td>
-      <td>${esc((r.ended_at || '').slice(11, 16) || '-')}</td><td class="l"><span class="tag ${RUN_TAG[r.status] || ''}">${esc(RUN_CN[r.status] || r.status)}</span></td></tr>`).join('');
-    return `<table><thead><tr><th class="l">flow</th><th>计划</th><th>结束</th><th class="l">状态</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="empty">今天还没有运行</td></tr>'}</tbody></table>`;
+    const rows = (s.runs || []).slice(-15).reverse().map(r => {
+      const bad = (r.steps || []).filter(x => !['completed', 'running'].includes(x.status));
+      const steps = (r.steps || []).length ? `${(r.steps || []).filter(x => x.status === 'completed').length}/${(r.steps || []).length}` : '';
+      return `<tr><td class="l">${esc(FLOW_NAMES[r.flow] || r.flow)}</td><td>${esc(TRIG_CN[r.trigger] || r.trigger || '')}</td><td>${esc((r.scheduled_at || '').slice(11, 16))}</td>
+      <td>${esc((r.ended_at || '').slice(11, 16) || '-')}</td><td class="l"><span class="tag ${RUN_TAG[r.status] || ''}">${esc(RUN_CN[r.status] || r.status)}</span>
+      <span class="small muted">${esc(steps)}</span>${bad.length ? `<div class="small muted">${bad.map(x => esc(`${x.step}#${x.attempt} ${x.status}${x.error ? '：' + x.error.slice(0, 80) : ''}`)).join('<br>')}</div>` : ''}</td></tr>`;
+    }).join('');
+    return `<table><thead><tr><th class="l">作业</th><th>来源</th><th>计划</th><th>结束</th><th class="l">状态 / 步骤</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="empty">今天还没有运行</td></tr>'}</tbody></table>`;
   }
 
   function serviceHtml(s) {
     return `<div class="card section" id="svcStatus">${statusHtml(s)}</div>
-      <div class="grid" style="grid-template-columns:1.3fr 1fr;gap:18px">
-        <div class="card section">
-          <h3>手动触发 flow</h3>
-          <div class="small muted" style="margin-bottom:6px">经 Prefect 部署提交给 worker，和定时运行一样有守卫与去重；加「强制」才会跳过时间窗和去重</div>
-          <div class="cfg-form">
-            <label>flow <select id="runFlow">${(s.flows || []).map(f => `<option value="${f}">${esc(FLOW_NAMES[f] || f)}（${f}）</option>`).join('')}</select></label>
-            <label>业务日期 <input id="runDate" type="date" value="${esc(s.today)}"></label>
-            <label id="slotWrap">时点 <input id="runSlot" type="time" step="900" value="10:00"></label>
-            <label class="ck"><input id="runForce" type="checkbox"> 强制</label>
-            <label class="ck"><input id="runNoLlm" type="checkbox"> 不调用模型</label>
-            <button class="btn on" id="btnRun">触发</button>
+      <div class="grid" style="grid-template-columns:1.1fr 1.2fr;gap:18px">
+        <div>
+          <div class="card section">
+            <h3>手动触发</h3>
+            <div class="small muted" style="margin-bottom:6px">写入命令队列，后台立即执行；和定时运行一样有守卫与去重，加「强制」才会跳过时间窗和去重；同名作业正在跑时会被拒绝</div>
+            <div class="cfg-form">
+              <label>作业 <select id="runFlow">${(s.flows || []).map(f => `<option value="${f}">${esc(FLOW_NAMES[f] || f)}（${f}）</option>`).join('')}</select></label>
+              <label>业务日期 <input id="runDate" type="date" value="${esc(s.today)}"></label>
+              <label id="slotWrap">时点 <input id="runSlot" type="time" step="900" value="10:00"></label>
+              <label class="ck"><input id="runForce" type="checkbox"> 强制</label>
+              <label class="ck"><input id="runNoLlm" type="checkbox"> 不调用模型</label>
+              <button class="btn on" id="btnRun">触发</button>
+            </div>
+            <pre class="cfg-out" id="opsOut">${esc(st.msg)}</pre>
           </div>
-          <h3 style="margin-top:16px">服务</h3>
-          <div class="cfg-form">
-            <button class="btn" id="btnRestart">重启服务（Prefect server + worker）</button>
-          </div>
-          <pre class="cfg-out" id="opsOut">${esc(st.msg)}</pre>
+          <div class="card section"><h3>调度 <span class="hint">定时在 src/fw/flows/schedule.py，暂停后不再定时触发，手动触发不受影响</span></h3>
+            <div class="tbl-wrap" id="svcJobs">${jobsHtml(s)}</div></div>
         </div>
-        <div class="card section"><h3>今天的运行 <span class="hint">最近 12 条</span></h3>
+        <div class="card section"><h3>今天的运行 <span class="hint">最近 15 条；步骤 = 完成数 / 总数，未完成的步骤列在下面</span></h3>
           <div class="tbl-wrap" id="svcRuns">${runsHtml(s)}</div></div>
       </div>`;
   }
 
-  /* 只更新状态与运行列表，不动表单（避免把用户填了一半的触发参数冲掉） */
+  /* 只更新状态、调度与运行列表，不动表单（避免把用户填了一半的触发参数冲掉） */
   function refreshStatusParts() {
-    const a = document.getElementById('svcStatus'), b = document.getElementById('svcRuns');
+    const a = document.getElementById('svcStatus'), b = document.getElementById('svcRuns'), c = document.getElementById('svcJobs');
     if (a) a.innerHTML = statusHtml(st.status);
     if (b) b.innerHTML = runsHtml(st.status);
+    if (c) { c.innerHTML = jobsHtml(st.status); bindPause(); }
+  }
+
+  async function reloadStatus() {
+    try { st.status = await api('GET', '/api/status'); refreshStatusParts(); } catch (e) { /* 下次再取 */ }
+  }
+
+  function bindPause() {
+    document.querySelectorAll('#svcJobs [data-pause]').forEach(b => b.onclick = async () => {
+      const job = b.dataset.pause, resume = b.dataset.paused === '1';
+      if (!confirm(`${resume ? '恢复' : '暂停'} ${FLOW_NAMES[job] || job} 的定时触发？${resume ? '' : '\n暂停期间到点不会运行，也不会被启动补偿补跑。'}`)) return;
+      try { await api('POST', resume ? '/api/resume' : '/api/pause', {flow: job}); await reloadStatus(); }
+      catch (e) { out('opsOut', `${resume ? '恢复' : '暂停'}失败：` + e.message, true); }
+    });
+  }
+
+  /* 触发后轮询命令结果，直到完成 / 失败（页签切走就停） */
+  function watchCommand(id, desc) {
+    clearInterval(st.poll);
+    st.poll = setInterval(async () => {
+      if (location.hash.split('/')[0] !== '#service') { clearInterval(st.poll); return; }
+      try {
+        const c = await api('GET', `/api/command?id=${id}`);
+        if (c.status === 'done' || c.status === 'failed') {
+          clearInterval(st.poll);
+          st.msg = `${desc}：${c.status === 'done' ? '完成' : '失败'}（命令 ${id}）${c.error ? '\n' + c.error : ''}\n${c.result ? JSON.stringify(c.result, null, 2) : ''}`;
+          out('opsOut', st.msg, c.status === 'failed');
+        }
+        await reloadStatus();
+      } catch (e) { /* 继续等 */ }
+    }, 5000);
   }
 
   function bindService() {
     const flowSel = document.getElementById('runFlow');
     const syncSlot = () => { document.getElementById('slotWrap').style.display = flowSel.value === 'intraday' ? '' : 'none'; };
     flowSel.onchange = syncSlot; syncSlot();
+    bindPause();
     document.getElementById('btnRun').onclick = async () => {
       const body = {flow: flowSel.value, date: document.getElementById('runDate').value, slot: document.getElementById('runSlot').value,
         force: document.getElementById('runForce').checked, no_llm: document.getElementById('runNoLlm').checked};
       const desc = `${FLOW_NAMES[body.flow] || body.flow} ${body.date}${body.flow === 'intraday' ? ' ' + body.slot : ''}${body.force ? '（强制）' : ''}${body.no_llm ? '（不调用模型）' : ''}`;
-      if (!confirm(`确认触发：${desc}？\n会经 Prefect 提交给 worker 实际运行${body.no_llm ? '' : '，并按规则发送飞书通知'}。`)) return;
+      if (!confirm(`确认触发：${desc}？\n后台会实际运行${body.no_llm ? '' : '，并按规则发送飞书通知'}。`)) return;
       out('opsOut', '提交中…');
-      try { const r = await api('POST', '/api/run', body); st.msg = `已提交 ${desc}\n${JSON.stringify(r, null, 2)}`; out('opsOut', st.msg); }
-      catch (e) { out('opsOut', '触发失败：' + e.message, true); }
-    };
-    document.getElementById('btnRestart').onclick = async () => {
-      const busy = (st.status.running || []).length ? `\n正在运行的 ${st.status.running.join('、')} 会被中断。` : '';
-      if (!confirm(`确认重启 Prefect server 和 worker？${busy}\n网页服务本身不重启。`)) return;
-      try { await api('POST', '/api/restart'); st.msg = '已开始重启，完成后这里会更新状态…'; out('opsOut', st.msg); watchRestart(); }
-      catch (e) { out('opsOut', '重启失败：' + e.message, true); }
-    };
-  }
-
-  function watchRestart() {
-    clearInterval(st.poll);
-    st.poll = setInterval(async () => {
       try {
-        st.status = await api('GET', '/api/status');
-        if (!(st.status.restart || {}).running) {
-          clearInterval(st.poll);
-          const r = st.status.restart.result || {};
-          st.msg = `重启${r.rc === 0 ? '完成' : '失败（看 journalctl -u fw-prefect-server / fw-prefect-worker）'}：${r.service || ''}`;
-          out('opsOut', st.msg, r.rc !== 0);
-          refreshStatusParts();
-        }
-      } catch (e) { /* 重启期间偶尔取不到状态，继续等 */ }
-    }, 3000);
+        const r = await api('POST', '/api/run', body);
+        st.msg = `已提交 ${desc}（命令 ${r.command_id}，${r.status === 'running' ? '后台已开始运行' : '等待后台接手'}）${r.hint ? '\n⚠ ' + r.hint : ''}\n运行结束后这里会显示结果…`;
+        out('opsOut', st.msg);
+        await reloadStatus();
+        watchCommand(r.command_id, desc);
+      } catch (e) { out('opsOut', '触发失败：' + e.message, true); }
+    };
   }
 
   window.FW_SERVICE = async function (view) {

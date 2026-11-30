@@ -79,10 +79,21 @@ def premarket_advices(conn, trade_date: str) -> list[dict]:
 
 # ---------------------------------------------------------------- 运行镜像
 
-def run_start(conn, run_id, flow, trade_date, scheduled_at=None, deployment=None, late_tag=False):
-    conn.execute("INSERT INTO job_runs(run_id, flow, deployment, trade_date, scheduled_at, started_at, status, late_tag) "
-                 "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET started_at=excluded.started_at, status='running'",
-                 (run_id, flow, deployment, trade_date, scheduled_at, C.iso(), "running", int(bool(late_tag))))
+def run_start(conn, run_id, flow, trade_date, scheduled_at=None, deployment=None, late_tag=False, trigger=None):
+    """同一 run_id 再次开始（重启后补跑）只刷新开始时间与状态，保留 phase，供盘前只补跑决策阶段。"""
+    conn.execute("INSERT INTO job_runs(run_id, flow, deployment, trade_date, scheduled_at, started_at, status, late_tag, trigger) "
+                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET started_at=excluded.started_at, status='running', "
+                 "ended_at=NULL, trigger=excluded.trigger, late_tag=excluded.late_tag",
+                 (run_id, flow, deployment, trade_date, scheduled_at, C.iso(), "running", int(bool(late_tag)), trigger))
+
+
+def run_phase(conn, run_id, phase: str | None = None) -> str | None:
+    """读（phase=None）或写运行阶段。"""
+    if phase is not None:
+        conn.execute("UPDATE job_runs SET phase=? WHERE run_id=?", (phase, run_id))
+        return phase
+    r = db.one(conn, "SELECT phase FROM job_runs WHERE run_id=?", (run_id,))
+    return r["phase"] if r else None
 
 
 def run_end(conn, run_id, status, summary=None, degraded=None):

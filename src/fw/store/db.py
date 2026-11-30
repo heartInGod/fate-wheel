@@ -2,7 +2,7 @@
 
 - 路径：config/system.json 的 db_path，环境变量 FW_DB 可覆盖（测试用临时库）。
 - 迁移：src/fw/store/migrations/NNN_*.sql 按序执行，schema_migrations 记录已执行版本；
-  connect() 时自动检查（flow 启动、fw-web 启动、命令行都会经过这里）。
+  connect() 时自动检查（后台作业、控制台接口、命令行都会经过这里）。
 """
 from __future__ import annotations
 

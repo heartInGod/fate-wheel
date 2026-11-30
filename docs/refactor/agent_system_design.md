@@ -7,8 +7,9 @@
 > v0.4：新增第 10 节「前端（看板）重构」：现有看板改由本地服务 fw-web 提供数据，新增决策、运行状态页签与录入表单。
 > v0.4.1：确定组合风险预算一期**只提示、不裁剪**（不计入 `max_buy_qty`，改为 `advisory` 字段与校验标记），见第 3.1、3.2、5.5、9.2 节。
 > v0.5（2026-11-28）：已切换为 live（`config/system.json` mode=live），MiniMax 定时任务与 Windows 计划任务已停用；旧代码按依赖闭包迁入 `src/fw/`（sources / engine / tools / util），旧调度（syssched、catchup、collect_snapshot、MiniMax prompts）及无引用模块已删除，`intraday_rules.md` 的规则部分并入 `docs/rules.md`，`DATA_SOURCES.md` 移到 `docs/data_sources.md`。下文的旧模块路径与迁移表保留为设计记录，实际路径以第 5.1 节末尾的「实现说明」为准。
+> v0.6（2026-11-30）：**去 Prefect，改为单进程后台 `fw-daemon`**（APScheduler 3.11 + FastAPI/uvicorn + 进程内 Runner），设计与验收见 `docs/refactor/single_process_daemon_design.md`。本文中关于 Prefect server / worker、deployments、work pool、4200 界面、`fw flows deploy`、`fw ctl reap` 的描述（第 1、3.3、4、6 节，附录 D 等）均已失效，保留为历史记录；编排语义（步骤、重试、超时、net=1、守卫、开盘前兜底）不变。
 
-### 决策摘要（截至 v0.4）
+### 决策摘要（截至 v0.6）
 
 | 事项 | 结论 | 位置 |
 |---|---|---|
@@ -16,11 +17,11 @@
 | 决策调用 | 代码直接调用模型 API（Anthropic Messages / OpenAI 兼容），不再经 MiniMax Code Agent | 第 5 节 |
 | 决策循环 | 模型每步只输出符合 `fw/turn` schema 的 JSON（请求数据或提交决策），不使用原生工具调用；函数由系统执行；自写循环，上限 20 步 | 第 5.2 节 |
 | 联网检索 | `research_digest` 作业经 `mcode exec` 完成，结果作为带来源的证据进入上下文包；失败按数据缺失降级 | 第 5.6 节、附录 C |
-| 编排与调度 | Prefect 3：flow/task 表达多步任务与依赖，cron 定时，任务级状态、重试、并发限制，Web 界面查看运行状态 | 第 6 节、附录 D |
-| 进程托管 | WSL systemd 托管 Prefect server 与 worker；Windows 任务计划程序负责保活、唤醒、看门狗 | 第 6.6 节 |
-| 存储 | 长文本 MD；数据 JSON + JSON Schema；台账与业务数据 SQLite（`fw.db`）；编排状态在 Prefect 自己的 SQLite | 第 2、7 节 |
-| 日志 | 保留 `logroll`（90 天滚动）；新增 LLM 与检索记录；调度运行历史以 Prefect 为准 | 第 4 节 |
-| 前端 | 保留现有看板页面，改为由本地服务 fw-web（FastAPI，Prefect 自带依赖）提供接口实时读取；新增「今日决策」「运行状态」页签和录入成交表单；Prefect 界面只作排障入口 | 第 10 节 |
+| 编排与调度 | 单进程后台 `fw-daemon`：APScheduler cron 定时；进程内 Runner 表达步骤依赖、重试、超时、net=1 / llm=1 并发闸；状态写 `fw.db` 的 `job_runs` / `job_steps` | `single_process_daemon_design.md` |
+| 进程托管 | WSL systemd 托管一个 `fw-daemon` 服务；Windows 任务计划程序负责保活、唤醒、看门狗（查 8765 的 `/api/health`） | 同上 3.1 节 |
+| 存储 | 长文本 MD；数据 JSON + JSON Schema；台账、业务数据与运行状态全部在 SQLite（`fw.db`） | 第 2、7 节 |
+| 日志 | 保留 `logroll`（90 天滚动）；新增 LLM 与检索记录；调度说明写 `logs/<d>/sched.log`，步骤明细在 `job_steps` | 第 4 节 |
+| 前端 | 控制台页面由 `fw-daemon` 内的网页服务（FastAPI）提供接口实时读取；「服务运维」页签看调度、运行与步骤，手动触发、暂停 / 恢复 | 第 10 节 |
 
 ---
 
@@ -40,7 +41,7 @@
 ### 0.2 目标
 
 1. **系统算、模型定**：代码负责采集、计算、硬约束校验、落库、通知；LLM 只负责决策，且只能通过结构化输出表达决策。
-2. **后台独立运行**：由 Prefect 3（server + worker，systemd 托管）承载全部定时作业与多步流程，不依赖任何 Agent 桌面产品。
+2. **后台独立运行**：由单进程后台 `fw-daemon`（systemd 托管；v0.6 前为 Prefect 3 server + worker）承载全部定时作业与多步流程，不依赖任何 Agent 桌面产品。
 3. **数据先行**：每个交易日盘前任务开始前，数据准备与计算全部完成并通过校验；LLM 读到的是一份确定的「决策上下文包」。
 4. **存储分层**：长文本（公告、资料、新闻）存 Markdown；数据类存带 JSON Schema 的 JSON 文件；台账与系统数据存 SQLite。
 5. **可审计**：每次 LLM 调用的输入、输出、模型、token、耗时、校验结果都可追溯；系统日志按天滚动。
@@ -57,8 +58,8 @@
 
 ```
                          ┌──────────────────────────────────────────────┐
-                         │   Prefect 3（systemd 托管，仅监听 127.0.0.1）  │
-                         │ server：调度/状态/界面 ─ worker：执行 flow     │
+                         │ fw-daemon（systemd 托管，单进程，仅 127.0.0.1）│
+                         │ APScheduler 调度 ─ Runner 执行 ─ 控制台网页    │
                          └──────┬───────────┬───────────┬──────────┬────┘
                                 │           │           │          │
         ┌───────────────────────▼──┐ ┌──────▼───────┐ ┌─▼────────┐ ┌▼───────────┐
@@ -412,24 +413,23 @@ maintenance flow（每日 20:00）
 | 文件 | 内容 | 保留 |
 |---|---|---|
 | `logs/<d>/ops.log` | 技术日志（现有） | 90 天 |
-| Prefect 运行历史（Prefect 自己的 SQLite，位于 `PREFECT_HOME`） | 每个 flow / task 的状态变化、重试次数、耗时、任务日志；Web 界面与 API 可查 | 90 天（`maintenance` flow 清理更早的运行记录） |
+| `fw.db` 的 `job_runs` / `job_steps` / `job_commands`（v0.6 起；此前为 Prefect 自己的 SQLite） | 每次运行与每个步骤每次尝试的状态、耗时、错误；命令队列 | 90 天（`maintenance` 的 `cleanup_runs` 清理更早的记录） |
 | `logs/<d>/sched.log` | 业务侧调度说明：跳过原因（非交易日、错过截止时间）、降级标记 | 90 天 |
 | `logs/<d>/agent.log` | LLM 调用摘要：run_id、模型、输入/输出 token、耗时、费用、校验结果 | 90 天 |
 | `logs/<d>/events.jsonl` | 结构化事件流（作业开始/结束、数据集就绪、决策、通知），供看板和排障查询 | 90 天 |
 | `logs/<d>/llm/<run_id>.json` | 完整的 LLM 请求与响应（含 prompt 版本、上下文包哈希） | 30 天（可配，体积较大） |
 
-LLM 调用的元数据写入 `fw.db` 的 `llm_calls`。作业运行状态以 Prefect 为准，`fw.db` 的 `job_runs` 只镜像每个 flow run 的 id、状态和业务结果摘要（供看板和评估关联，不重复存步骤细节）。日志文件负责细节，SQLite 负责查询统计。
+LLM 调用的元数据写入 `fw.db` 的 `llm_calls`。作业运行状态以 `fw.db` 为唯一真源：`job_runs` 记每次运行（含触发来源、盘前阶段），`job_steps` 记每步每次尝试。日志文件负责细节，SQLite 负责查询统计。
 
 ### 4.3 运维入口
 
 ```
-http://127.0.0.1:8765            # fate-wheel 看板（第 10 节）：持仓、今日决策、运行状态，日常只看这里
-http://127.0.0.1:4200            # Prefect 界面（排障用）：每一步的详细日志；可手动重跑
-fw ctl status                    # 封装 Prefect API：今日各 flow 状态、下一次触发、worker 是否在线
-fw ctl run <flow> [--date D]     # 手动触发一次 flow（等同界面上点 Run）
-fw ctl pause|resume <deployment> # 暂停 / 恢复某个定时部署
-fw ctl logs [tail N]             # 系统日志（logroll）
-fw ctl llm [date]                # 某日 LLM 调用与费用（读 fw.db）
+http://127.0.0.1:8765            # fate-wheel 控制台：持仓、今日决策；「服务运维」页签看调度、运行与步骤，手动触发、暂停 / 恢复
+fw ctl status                    # 只读 fw.db：今日运行与未完成步骤、下一次触发、暂停开关、后台心跳
+fw ctl run <作业> [--date D] [--wait]  # 写命令队列，后台一秒内执行（--local 在当前进程直接跑）
+fw ctl pause|resume <作业>        # 暂停 / 恢复某个作业的定时
+fw logs [tail N]                 # 系统日志（logroll）
+fw ctl llm [--date D]            # 某日 LLM 调用与费用（读 fw.db）
 ```
 
 ---
@@ -759,6 +759,10 @@ mcode exec --cwd /srv/fw-research/<日期> --permission smart \
 ---
 
 ## 6. 编排与调度（Prefect 3）
+
+> **已失效（v0.6，2026-11-30）**：编排已改为单进程后台 `fw-daemon`，见 `docs/refactor/single_process_daemon_design.md`。
+> 本节与附录 D 保留为历史记录；步骤、重试、超时、net=1、守卫与开盘前兜底的语义在新实现中保持一致
+> （`src/fw/flows/flows.py` 的步骤表、`src/fw/flows/schedule.py` 的调度表）。
 
 ### 6.1 选型
 
@@ -1224,6 +1228,8 @@ CREATE TABLE notifications (
 
 
 ## 附录 D：Prefect 3 验证记录（2026-11-27）
+
+> 历史记录：v0.6 起已不再使用 Prefect，单进程后台的验证见 `single_process_daemon_design.md` 第 6、7 节。
 
 **环境**：WSL2 Ubuntu 22.04；独立目录 `~/prefect-poc`（与项目隔离）；uv 0.13.9，已配置国内镜像（`~/.config/uv/uv.toml`：Python 解释器走 npmmirror，Python 包走清华 PyPI 镜像）。首次安装没配镜像，下载 Python 3.12 超时失败；配镜像后 Python 3.12.16 用 25 秒、Prefect 用 35 秒装完。
 

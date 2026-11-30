@@ -1,4 +1,4 @@
-"""fw 后台系统单元测试（离线：不联网、不依赖 Prefect；系统 python3 与 .venv 都能跑）。
+"""fw 后台系统单元测试（离线：不联网、不启动 systemd 服务；系统 python3 与 .venv 都能跑）。
 
 每个用例用临时目录作为 daily_dir / shadow_dir / fw.db，不碰线上数据。
 """

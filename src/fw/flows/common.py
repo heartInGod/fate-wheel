@@ -29,20 +29,13 @@ class Guard:
     reason: str | None
     run_id: str
     checks: dict = field(default_factory=dict)
+    trigger: str | None = None
 
 
-def _scheduled_time() -> tuple[dt.datetime, str]:
-    try:
-        from prefect.runtime import flow_run
-        t, rid = flow_run.scheduled_start_time, flow_run.id
-        if t is not None:
-            t = dt.datetime.fromisoformat(str(t)) if not isinstance(t, dt.datetime) else t
-            if t.tzinfo is None or t.utcoffset() is None:  # Prefect 可能给 naive/非标准时间对象：按 UTC 解释
-                t = t.replace(tzinfo=dt.timezone.utc)
-            # 重建为标准库 datetime，避免 pendulum/whenever 子类在比较时丢失时区
-            return dt.datetime.fromtimestamp(t.timestamp(), C.TZ), str(rid or "")
-    except Exception:  # noqa: BLE001
-        pass
+def _scheduled_time(ctx=None) -> tuple[dt.datetime, str]:
+    """计划时间与 run_id：后台运行取 RunContext（计划触发时间，不是实际开始时间）；没有上下文（排障直接调用）用当前时间。"""
+    if ctx is not None:
+        return ctx.scheduled_at.astimezone(C.TZ), ctx.run_id
     return C.now(), ""
 
 
@@ -164,8 +157,8 @@ def _check_window(rule, g, run_day, now):
 
 
 def _check_dedup(rule, g):
-    if rule in ("none", "per_slot"):   # 同一时点由 Prefect 部署并发限制（CANCEL_NEW）保证不重复
-        return True, "不去重" if rule == "none" else "按时点（部署并发限制）"
+    if rule in ("none", "per_slot"):   # 同一时点由后台「同名作业同时只跑一个」+ 确定性 run_id 保证不重复
+        return True, "不去重" if rule == "none" else "按时点（同名作业不并发）"
     d = dt.date.fromisoformat(g.trade_date)
     days = [g.trade_date] if rule == "per_day" else [(d - dt.timedelta(days=d.weekday()) + dt.timedelta(days=i)).isoformat() for i in range(7)]
     done = _done_runs(g.flow, days, g.run_id)
@@ -232,16 +225,16 @@ def _check_precondition(rule, g):
 
 
 def deadline_guard(flow: str, trade_date: str | None = None, slot: str | None = None, force: bool = False,
-                   rules_path: str | None = None) -> Guard:
+                   rules_path: str | None = None, ctx=None) -> Guard:
     rule = rules_for(flow, rules_path)
-    sched, rid = _scheduled_time()
+    sched, rid = _scheduled_time(ctx)
     now = C.now()
     run_day = sched.date()
     run_id = rid or f"local-{flow}-{now.strftime('%Y%m%d%H%M%S')}"
     sl = slot or (sched.strftime("%H:%M") if flow == "intraday" else None)
     td = C.norm_date(trade_date) if trade_date else (
         run_day.isoformat() if rule["trade_date"] == "run_day" else prev_trading_day(run_day).isoformat())
-    g = Guard(flow, td, sl, sched, False, False, None, run_id)
+    g = Guard(flow, td, sl, sched, False, False, None, run_id, trigger=getattr(ctx, "trigger", None))
     bypass = set(rule.get("force") or []) if force else set()
     for name in CHECK_ORDER:
         if name == "trade_date":
@@ -272,7 +265,7 @@ def sched_log(msg: str):
 def mirror_start(g: Guard):
     from fw.store import db, records
     with db.session() as conn:
-        records.run_start(conn, g.run_id, g.flow, g.trade_date, g.scheduled.isoformat(timespec="seconds"), g.flow, g.late)
+        records.run_start(conn, g.run_id, g.flow, g.trade_date, g.scheduled.isoformat(timespec="seconds"), g.flow, g.late, g.trigger)
 
 
 def mirror_end(g: Guard, status: str, summary=None, degraded=None):
@@ -283,20 +276,28 @@ def mirror_end(g: Guard, status: str, summary=None, degraded=None):
         summary = {"reason": summary, "guard": g.checks}
     with db.session() as conn:
         if status == "skipped":
-            records.run_start(conn, g.run_id, g.flow, g.trade_date, g.scheduled.isoformat(timespec="seconds"), g.flow, g.late)
+            records.run_start(conn, g.run_id, g.flow, g.trade_date, g.scheduled.isoformat(timespec="seconds"), g.flow, g.late, g.trigger)
         records.run_end(conn, g.run_id, status, summary, degraded)
     sched_log(f"{g.flow} {g.trade_date} {g.slot or ''} {status}" + (f"：{g.reason}" if status == "skipped" else ""))
 
 
-def on_flow_failure(flow, flow_run, state):
-    """flow 失败 / 崩溃：job_runs 标记失败 + 系统告警（同一 flow run 只告警一次）。"""
+def on_job_failure(ctx, msg: str):
+    """作业失败 / 超时 / 崩溃：job_runs 标记失败 + 系统告警（同一 run_id 只告警一次）。
+    守卫之前就失败（例如规则文件写错）时 job_runs 还没有这一行，补一行失败记录。"""
     try:
         from fw.agent import output
-        from fw.store import db, records
-        msg = str(getattr(state, "message", "") or state)[:400]
+        from fw.store import db
         with db.session() as conn:
-            conn.execute("UPDATE job_runs SET status='failed', ended_at=?, summary=? WHERE run_id=?",
-                         (C.iso(), C.dumps({"error": msg}, None), str(flow_run.id)))
-        output.alert(f"{flow.name} 失败", msg, None, dedup_key=f"flowfail-{flow_run.id}")
+            cur = conn.execute("UPDATE job_runs SET status='failed', ended_at=?, summary=? WHERE run_id=?",
+                               (C.iso(), C.dumps({"error": msg[:400]}, None), ctx.run_id))
+            if not cur.rowcount:
+                conn.execute("INSERT INTO job_runs(run_id, flow, deployment, trade_date, scheduled_at, started_at, ended_at, status, "
+                             "summary, trigger) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                             (ctx.run_id, ctx.job, ctx.job, ctx.trade_date or ctx.scheduled_at.date().isoformat(),
+                              ctx.scheduled_at.isoformat(timespec="seconds"), C.iso(), C.iso(), "failed",
+                              C.dumps({"error": msg[:400]}, None), ctx.trigger))
+        sched_log(f"{ctx.job} {ctx.run_id} failed：{msg[:200]}")
+        output.alert(f"{ctx.job} 失败", msg[:400], ctx.trade_date, dedup_key=f"flowfail-{ctx.run_id}")
     except Exception:  # noqa: BLE001
-        pass
+        import logging
+        logging.getLogger("fw.flows").exception("失败告警没有发出（%s）", ctx.run_id)

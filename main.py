@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """fate-wheel 统一入口：python3 main.py <命令> [参数...]（WSL 里用包装命令 `fw <命令>`）。
 
-服务：
-  fw start                             启动服务（Prefect server + worker）；已在运行则重启
-  fw stop                              关闭服务
-  fw view [--no-refresh]               打开控制台（网页服务在运行时可改系统配置、触发 flow、重启服务）
-  fw web [--port N]                    前台运行控制台网页服务（平时由 systemd 服务 fw-web 运行）
+服务（单进程后台 fw-daemon：调度 + 作业执行 + 控制台网页，设计见 docs/refactor/single_process_daemon_design.md）：
+  fw start                             启动后台（systemd 服务 fw-daemon）；已在运行则重启
+  fw stop                              关闭后台
+  fw view [--no-refresh]               打开控制台（可改系统配置、触发作业、暂停 / 恢复定时）
+  fw web [--port N]                    前台运行后台本体（排障用；不能与 systemd 的 fw-daemon 同时运行）
 
-后台系统（Prefect 编排，设计见 docs/refactor/agent_system_design.md）：
-  fw ctl status                        今天跑得怎样（flow 运行、通知、LLM 用量、Prefect 部署与 worker）
-  fw ctl run premarket [--date D] [--force] [--no-llm] [--local]
+后台系统（业务设计见 docs/refactor/agent_system_design.md）：
+  fw ctl status                        今天跑得怎样（作业运行与步骤、调度与暂停、后台心跳、通知、LLM 用量）
+  fw ctl run premarket [--date D] [--force] [--no-llm] [--wait] [--local]
+  fw ctl pause|resume <作业>           暂停 / 恢复定时
   fw ctl decisions [--date D]          当天决策与校验结果
   fw step compute --date D             单步排障（overnight/archives/main/compute/gate/context/research/decide/intraday/review）
   fw store status|holding|account|op|reconcile|import|export-csv|backup   台账在 data/fw.db（SQLite，唯一真源）
-  fw flows deploy                      注册/更新 Prefect 部署
 
 台账录入：
   fw record-op 买入 600353 500 19.80   记一笔成交（写 fw.db）
@@ -36,13 +36,13 @@ if SRC not in sys.path:
 
 # 命令 -> (模块, 说明)
 COMMANDS = {
-    "start":     ("fw.service", "启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启"),
-    "stop":      ("fw.service", "关闭服务"),
+    "start":     ("fw.service", "启动后台 fw-daemon（调度 + 作业 + 控制台网页，一个进程）；已在运行则重启"),
+    "stop":      ("fw.service", "关闭后台"),
     "view":      ("fw.service", "打开控制台"),
-    "web":       ("fw.webapp", "控制台网页服务（页面与数据接口、系统配置、触发 flow、重启服务；只监听 127.0.0.1）"),
+    "daemon":    ("fw.daemon", "后台本体（systemd 服务 fw-daemon 的入口；前台运行用于排障）"),
+    "web":       ("fw.daemon", "同 daemon：前台运行后台本体（控制台 + 调度；只监听 127.0.0.1）"),
     "store":     ("fw.cli", "SQLite 台账：status / holding / account set / op add / reconcile / import / export-csv / backup"),
-    "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
-    "flows":     ("fw.cli", "Prefect 部署：deploy"),
+    "ctl":       ("fw.cli", "运维：status / run <作业> / pause / resume / llm / decisions"),
     "step":      ("fw.cli", "单步排障：overnight / archives / main / compute / gate / context / research / decide / intraday / review"),
     "record-op": ("fw.tools.record_op", "记一笔实际成交（写 fw.db）"),
     "thesis":    ("fw.tools.thesis_cli", "维护持仓定位与前提（thesis.json）"),

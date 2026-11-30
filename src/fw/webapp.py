@@ -1,31 +1,30 @@
-"""控制台网页服务：控制台页面 + 系统配置 / 运维 API（systemd 服务 fw-web，由 fw start 启动；只监听 127.0.0.1）。
+"""控制台网页服务（FastAPI，与 fw-daemon 同进程；只监听 127.0.0.1）：控制台页面 + 系统配置 / 运维 API。
 
   GET  /                          → /web/console.html
   GET  /web/<文件>                控制台页面（web/ 下的静态文件）
   GET  /api/console/<页签>       控制台数据：portfolio | watch | core | logs | operations（每次请求现读本地文件；
                                  带 ETag，请求头 If-None-Match 相同时返回 304）
-  GET  /api/status                服务状态、运行模式、今天各 flow 的运行
+  GET  /api/health                后台存活检查（看门狗用）
+  GET  /api/status                运行模式、调度（下次触发 / 暂停 / 运行中）、今天的运行与步骤、最近命令
   GET  /api/configs               可在后台修改的配置清单
   GET  /api/config?name=<名>      读取一份配置（密钥字段脱敏）
   PUT  /api/config?name=<名>      保存：body {"text": "<JSON 文本>"} → 解析 → 逐文件校验 → 备份旧版本 → 原子写
-  POST /api/run                   手动触发 flow：{flow, date?, slot?, force?, no_llm?}，经 Prefect 部署提交给 worker
-  POST /api/restart               重启 Prefect server + worker（不重启网页服务自身）
+  POST /api/run                   手动触发：{flow, date?, slot?, force?, no_llm?} → 写命令队列，后台立即执行
+  POST /api/pause | /api/resume   暂停 / 恢复某个作业的定时：{flow}
+  GET  /api/command?id=<号>       命令执行结果
 
 写操作必须带请求头 X-FW-Console: 1，且 Host 必须是本机（防跨站请求与 DNS 重绑定）。
 配置保存前的旧版本在 ~/.fate-wheel/backup/config/，每次修改写系统运行日志（logs/<日>/ops.log，logger=config）。
+接口处理函数都是同步函数，在 Web 框架自己的线程池里执行，不占后台作业线程、不阻塞事件循环。
+（本模块不用 from __future__ import annotations：FastAPI 要在运行时解析 create_app 内导入的 Request 注解。）
 """
-from __future__ import annotations
-
 import datetime as dt
 import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
-import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fw import common as C
 
@@ -51,7 +50,7 @@ def url() -> str:
 def _v_system(doc, _tmp):
     if doc.get("mode") not in ("live", "shadow"):
         raise ValueError("mode 只能是 live 或 shadow")
-    for k in ("shadow_dir", "daily_dir", "db_path", "prefect_api"):
+    for k in ("shadow_dir", "daily_dir", "db_path"):
         if not isinstance(doc.get(k), str) or not doc[k]:
             raise ValueError(f"缺少 {k}")
     if not re.fullmatch(r"\d{2}:\d{2}", str(doc.get("decide_not_before", "08:45"))):
@@ -59,6 +58,15 @@ def _v_system(doc, _tmp):
     port = (doc.get("web") or {}).get("port", 8765)
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError("web.port 应为 1024–65535 的整数")
+    dm = doc.get("daemon") or {}
+    if not isinstance(dm, dict):
+        raise ValueError("daemon 应为对象")
+    if "threads" in dm and (not isinstance(dm["threads"], int) or not 2 <= dm["threads"] <= 16):
+        raise ValueError("daemon.threads 应为 2–16 的整数")
+    if "lookback_hours" in dm and (C.to_float(dm["lookback_hours"]) is None or not 0 <= C.to_float(dm["lookback_hours"]) <= 168):
+        raise ValueError("daemon.lookback_hours 应为 0–168")
+    if "poll_seconds" in dm and (C.to_float(dm["poll_seconds"]) is None or not 0.2 <= C.to_float(dm["poll_seconds"]) <= 10):
+        raise ValueError("daemon.poll_seconds 应为 0.2–10")
 
 
 def _v_llm(doc, _tmp):
@@ -154,12 +162,12 @@ def _v_object(_doc, _tmp):
 
 CONFIGS = [
     {"name": "system", "path": "config/system.json", "group": "运行配置", "title": "运行模式与路径", "check": _v_system,
-     "note": "mode 改动后需重新注册部署（fw flows deploy）才会更新部署标签；其余改动下次运行生效"},
+     "note": "mode 等改动下次运行生效；web、daemon（线程池 / 补偿回看 / 轮询间隔）改动需重启后台（fw start）"},
     {"name": "llm", "path": "config/llm.json", "group": "运行配置", "title": "模型与各任务的调用参数", "check": _v_llm,
      "note": "只写环境变量名，API Key 放 ~/.config/fate-wheel/env"},
     {"name": "notify", "path": "config/notify.json", "group": "运行配置", "title": "通知渠道", "check": _v_notify, "note": ""},
     {"name": "guards", "path": "config/guards.json", "group": "运行配置", "title": "各 flow 的守卫（日历 / 时间窗 / 去重 / 前置条件）",
-     "check": _v_guards, "note": "定时时间在 src/fw/flows/deployments.py，不在这里"},
+     "check": _v_guards, "note": "定时时间在 src/fw/flows/schedule.py（改了要重启后台），不在这里"},
     {"name": "holidays", "path": "config/holidays.json", "group": "运行配置", "title": "休市日", "check": _v_holidays, "note": ""},
     {"name": "rules_params", "path": "data/config/rules_params.json", "group": "规则参数", "title": "规则参数（两仓比例、阈值等）",
      "check": _v_rules, "note": "两仓 budget_frac 之和不超过 1"},
@@ -241,8 +249,8 @@ def save_config(name: str, text: str, mtime: int | None = None) -> dict:
     changed = sorted(k for k in set(doc) | set(old) if doc.get(k) != old.get(k))
     _log().info("CONFIG %s 已修改：%s；旧版本 %s", c["path"], "、".join(changed)[:300], bak, extra={"file_only": True})
     hint = ""
-    if name == "system" and doc.get("mode") != old.get("mode"):
-        hint = "运行模式已变：需要重新注册部署（fw flows deploy）"
+    if name == "system" and any(doc.get(k) != old.get(k) for k in ("web", "daemon")):
+        hint = "web / daemon 设置已变：重启后台（fw start）后生效"
     return {"saved": True, "backup": bak, "changed": changed, "hint": hint, "mtime": int(os.stat(p).st_mtime)}
 
 
@@ -254,202 +262,245 @@ def _log():
 
 # ================================================================ 运维
 
-def status() -> dict:
-    from fw import service as SV
-    runs = []
-    try:
-        from fw.store import db
-        with db.session() as conn:
-            runs = [dict(r) for r in conn.execute(
-                "SELECT flow, scheduled_at, started_at, ended_at, status FROM job_runs WHERE trade_date=? ORDER BY started_at",
-                (C.today_str(),)).fetchall()]
-    except Exception:  # noqa: BLE001
-        pass
-    return {"mode": C.system_config().get("mode"), "service": SV.status_line(), "running": SV.running_flows(),
-            "server": SV.is_active(SV.SERVER), "worker": SV.is_active(SV.WORKER), "today": C.today_str(),
-            "runs": [{k: (str(v)[:19].replace("T", " ") if v else v) for k, v in r.items()} for r in runs], "flows": list(FLOWS)}
+def _short(v):
+    return str(v)[:19].replace("T", " ") if v else v
 
 
-def run_flow(body: dict) -> dict:
+def status(daemon=None) -> dict:
+    """运行模式 + 调度状态（后台进程内存中）+ 今天的运行与步骤（fw.db）+ 最近命令。"""
+    from fw import control
+    from fw.store import db
+    d = C.today_str()
+    with db.session() as conn:
+        runs = db.rows(conn, "SELECT run_id, flow, trigger, scheduled_at, started_at, ended_at, status, phase FROM job_runs "
+                             "WHERE trade_date=? OR substr(started_at, 1, 10)=? ORDER BY started_at", (d, d))
+        steps = db.rows(conn, "SELECT run_id, step, attempt, status, started_at, ended_at, error FROM job_steps "
+                              "WHERE substr(started_at, 1, 10)=? ORDER BY started_at", (d,))
+    by_run = {}
+    for s in steps:
+        by_run.setdefault(s["run_id"], []).append({k: _short(v) if k.endswith("_at") else v for k, v in s.items() if k != "run_id"})
+    out_runs = [{**{k: _short(v) if k.endswith("_at") else v for k, v in r.items()}, "steps": by_run.get(r["run_id"], [])}
+                for r in runs]
+    ds = daemon.status() if daemon else None
+    return {"mode": C.system_config().get("mode"), "today": d, "flows": list(FLOWS), "daemon": ds,
+            "running": [f"{j['job']}（{j['running']}）" for j in (ds or {}).get("jobs", []) if j["running"]],
+            "runs": out_runs, "commands": control.recent(10)}
+
+
+def _wake(daemon):
+    if daemon is not None:
+        daemon.wake()
+
+
+def run_flow(body: dict, daemon=None) -> dict:
+    """手动触发：写命令队列，等后台接手（最多 3 秒）再返回，被拒绝（同名作业正在跑）时页面立即能看到原因。"""
+    from fw import control
     flow = body.get("flow")
     if flow not in FLOWS:
         raise ValueError(f"不支持的 flow：{flow}")
-    args = [sys.executable, os.path.join(C.ROOT, "main.py"), "ctl", "run", flow]
+    payload = {"trigger": "console"}
     if body.get("date"):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", body["date"]):
             raise ValueError("日期格式应为 YYYY-MM-DD")
-        args += ["--date", body["date"]]
+        payload["trade_date"] = body["date"]
     if flow == "intraday":
         if not re.fullmatch(r"\d{2}:\d{2}", body.get("slot") or ""):
             raise ValueError("盘中需要时点，格式 HH:MM")
-        args += ["--slot", body["slot"]]
+        payload["slot"] = body["slot"]
     if body.get("force"):
-        args.append("--force")
+        payload["force"] = True
     if body.get("no_llm") and flow != "stock_selection":
-        args.append("--no-llm")
-    r = subprocess.run(args, cwd=C.ROOT, capture_output=True, text=True, timeout=120)
-    if r.returncode != 0:
-        raise ValueError(f"提交失败（rc={r.returncode}）：{(r.stderr or r.stdout).strip()[-400:]}")
-    try:
-        out = json.loads(r.stdout[r.stdout.index("{"):])
-    except ValueError:
-        out = {"output": r.stdout.strip()[-400:]}
-    _log().info("RUN %s %s → %s", flow, " ".join(args[5:]), out.get("flow_run_id"), extra={"file_only": True})
-    return out
+        payload["decide_llm"] = False
+    cid = control.enqueue(flow, "run", payload)
+    _wake(daemon)
+    cmd = control.wait(cid, timeout=3, until=("running", "done", "failed"))
+    _log().info("RUN %s %s → 命令 %s %s", flow, payload, cid, cmd and cmd["status"], extra={"file_only": True})
+    if cmd and cmd["status"] == "failed":
+        raise ValueError(f"后台拒绝：{cmd['error']}")
+    return {"command_id": cid, "status": cmd and cmd["status"],
+            "hint": "" if cmd and cmd["status"] != "pending" else "后台 3 秒内没有接手：确认 fw-daemon 在运行（fw ctl status）"}
 
 
-_restart_state = {"running": False, "result": None}
+def pause_flow(body: dict, paused: bool, daemon=None) -> dict:
+    from fw import control
+    from fw.flows.schedule import JOBS
+    flow = body.get("flow")
+    if flow not in JOBS:
+        raise ValueError(f"没有这个作业：{flow}")
+    cid = control.enqueue(flow, "pause" if paused else "resume")
+    _wake(daemon)
+    cmd = control.wait(cid, timeout=3)
+    _log().info("%s %s → 命令 %s", "PAUSE" if paused else "RESUME", flow, cid, extra={"file_only": True})
+    return {"command_id": cid, "flow": flow, "paused": paused, "status": cmd and cmd["status"]}
 
 
-def restart() -> dict:
-    from fw import service as SV
-    if _restart_state["running"]:
-        raise ValueError("正在重启，请稍候")
-    busy = SV.running_flows()
+# ================================================================ HTTP（FastAPI）
 
-    def job():
-        _restart_state.update(running=True, result=None)
+WRITE_DENIED = "拒绝：写操作只接受本机控制台页面发起的请求"
+MAX_BODY = 2_000_000
+
+
+def _host_ok(host: str | None) -> bool:
+    return (host or "").rsplit(":", 1)[0].strip("[]") in ("localhost", "127.0.0.1", "::1")
+
+
+def console_body(name: str) -> tuple[bytes, str]:
+    from fw import console as K
+    body = json.dumps(K.section(name), ensure_ascii=False, default=str).encode("utf-8")
+    return body, '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+
+
+def static_path(path: str) -> str | None:
+    """/web/<文件> → 本地路径；越出 web/ 目录返回空串（403），不存在返回 None（404）。"""
+    base = STATIC["web"]
+    fp = os.path.normpath(os.path.join(base, urllib.parse.unquote(path)))
+    if not fp.startswith(base + os.sep):
+        return ""
+    return fp if os.path.isfile(fp) else None
+
+
+def create_app(daemon=None):
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse, RedirectResponse, Response
+    from starlette.concurrency import run_in_threadpool
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    nostore = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+    def js(code, obj, headers=None):
+        return JSONResponse(json.loads(json.dumps(obj, ensure_ascii=False, default=str)), code, headers={**nostore, **(headers or {})})
+
+    async def call(fn, *args):
+        """同步业务函数放到 Web 线程池；ValueError → 400（原因给页面），其余 → 500。"""
         try:
-            _restart_state["result"] = {"rc": SV.restart_backend(), "service": SV.status_line(), "at": C.iso()}
-        finally:
-            _restart_state["running"] = False
-    threading.Thread(target=job, daemon=True).start()
-    _log().info("RESTART 网页发起重启（中断：%s）", "、".join(busy) or "无", extra={"file_only": True})
-    return {"started": True, "interrupted": busy}
-
-
-# ================================================================ HTTP
-
-class Handler(BaseHTTPRequestHandler):
-    server_version = "fate-wheel"
-
-    def log_message(self, fmt, *args):  # 访问日志不刷屏
-        pass
-
-    def _send(self, code, body: bytes, ctype="application/json; charset=utf-8", extra=None):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code, obj):
-        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"))
-
-    def _host_ok(self) -> bool:
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
-        return host in ("localhost", "127.0.0.1", "::1")
-
-    def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 2_000_000:
-            raise ValueError("请求太大")
-        return json.loads(self.rfile.read(n) or b"{}")
-
-    def do_GET(self):  # noqa: N802
-        if not self._host_ok():
-            return self._send(403, b"forbidden", "text/plain")
-        u = urllib.parse.urlparse(self.path)
-        q = urllib.parse.parse_qs(u.query)
-        try:
-            if u.path in ("/", "/web", "/web/"):
-                return self._send(302, b"", extra={"Location": "/web/console.html"})
-            if u.path.startswith("/api/console/"):
-                return self._console(u.path[len("/api/console/"):])
-            if u.path == "/api/status":
-                return self._json(200, {**status(), "restart": _restart_state})
-            if u.path == "/api/configs":
-                return self._json(200, [{k: c[k] for k in ("name", "path", "group", "title", "note")} for c in CONFIGS])
-            if u.path == "/api/config":
-                name = (q.get("name") or [""])[0]
-                if name not in BY_NAME:
-                    return self._json(404, {"error": f"没有这份配置：{name}"})
-                return self._json(200, read_config(name))
-            return self._static(u.path)
-        except Exception as e:  # noqa: BLE001
-            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
-
-    def _write_ok(self) -> bool:
-        if not self._host_ok() or self.headers.get("X-FW-Console") != "1":
-            self._json(403, {"error": "拒绝：写操作只接受本机控制台页面发起的请求"})
-            return False
-        return True
-
-    def do_PUT(self):  # noqa: N802
-        if not self._write_ok():
-            return
-        u = urllib.parse.urlparse(self.path)
-        name = (urllib.parse.parse_qs(u.query).get("name") or [""])[0]
-        if u.path != "/api/config" or name not in BY_NAME:
-            return self._json(404, {"error": "not found"})
-        try:
-            b = self._body()
-            return self._json(200, save_config(name, b.get("text") or "", b.get("mtime")))
+            return js(200, await run_in_threadpool(fn, *args))
         except ValueError as e:
-            return self._json(400, {"error": str(e)})
+            return js(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001
-            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+            return js(500, {"error": f"{type(e).__name__}: {e}"})
 
-    def do_POST(self):  # noqa: N802
-        if not self._write_ok():
-            return
-        u = urllib.parse.urlparse(self.path)
+    async def body_of(request: Request) -> dict:
+        raw = await request.body()
+        if len(raw) > MAX_BODY:
+            raise ValueError("请求太大")
         try:
-            if u.path == "/api/run":
-                return self._json(200, run_flow(self._body()))
-            if u.path == "/api/restart":
-                return self._json(200, restart())
-            return self._json(404, {"error": "not found"})
-        except (ValueError, subprocess.TimeoutExpired) as e:
-            return self._json(400, {"error": str(e)})
-        except Exception as e:  # noqa: BLE001
-            return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+            doc = json.loads(raw or b"{}")
+        except ValueError:
+            raise ValueError("请求体不是 JSON") from None
+        if not isinstance(doc, dict):
+            raise ValueError("请求体应为 JSON 对象")
+        return doc
 
-    def _console(self, name: str):
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if not _host_ok(request.headers.get("host")):
+            return Response(b"forbidden", 403, media_type="text/plain")
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-fw-console") != "1":
+            return js(403, {"error": WRITE_DENIED})
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            return js(413, {"error": "请求太大"})
+        return await call_next(request)
+
+    @app.get("/")
+    @app.get("/web")
+    @app.get("/web/")
+    def index():
+        return RedirectResponse("/web/console.html", 302)
+
+    @app.get("/api/health")
+    def health():
+        return js(200, {"ok": True, "pid": os.getpid(), "daemon": daemon is not None,
+                        "scheduler": bool(daemon and daemon.scheduler and daemon.scheduler.running), "at": C.iso()})
+
+    @app.get("/api/status")
+    async def api_status():
+        return await call(status, daemon)
+
+    @app.get("/api/configs")
+    def api_configs():
+        return js(200, [{k: c[k] for k in ("name", "path", "group", "title", "note")} for c in CONFIGS])
+
+    @app.get("/api/config")
+    async def api_config(name: str = ""):
+        if name not in BY_NAME:
+            return js(404, {"error": f"没有这份配置：{name}"})
+        return await call(read_config, name)
+
+    @app.put("/api/config")
+    async def api_save(request: Request, name: str = ""):
+        if name not in BY_NAME:
+            return js(404, {"error": "not found"})
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(save_config, name, b.get("text") or "", b.get("mtime"))
+
+    @app.post("/api/run")
+    async def api_run(request: Request):
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(run_flow, b, daemon)
+
+    @app.post("/api/pause")
+    async def api_pause(request: Request):
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(pause_flow, b, True, daemon)
+
+    @app.post("/api/resume")
+    async def api_resume(request: Request):
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(pause_flow, b, False, daemon)
+
+    @app.get("/api/command")
+    async def api_command(id: int = 0):  # noqa: A002
+        from fw import control
+        r = await run_in_threadpool(control.get, id)
+        return js(200, r) if r else js(404, {"error": f"没有这条命令：{id}"})
+
+    @app.get("/api/console/{name}")
+    async def api_console(name: str, request: Request):
         from fw import console as K
         if name not in K.SECTIONS:
-            return self._json(404, {"error": f"没有这个页签的数据：{name}"})
-        body = json.dumps(K.section(name), ensure_ascii=False, default=str).encode("utf-8")
-        tag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
-        if self.headers.get("If-None-Match") == tag:
-            return self._send(304, b"", extra={"ETag": tag})
-        return self._send(200, body, extra={"ETag": tag})
+            return js(404, {"error": f"没有这个页签的数据：{name}"})
+        try:
+            body, tag = await run_in_threadpool(console_body, name)
+        except Exception as e:  # noqa: BLE001
+            return js(500, {"error": f"{type(e).__name__}: {e}"})
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers={**nostore, "ETag": tag})
+        return Response(body, 200, media_type="application/json; charset=utf-8", headers={**nostore, "ETag": tag})
 
-    def _static(self, path: str):
-        if path.startswith("/web/"):
-            base = STATIC["web"]
-            fp = os.path.normpath(os.path.join(base, urllib.parse.unquote(path[len("/web/"):])))
-            if not fp.startswith(base + os.sep):
-                return self._send(403, b"forbidden", "text/plain")
-        else:
-            return self._send(404, b"not found", "text/plain")
-        if not os.path.isfile(fp):
-            return self._send(404, b"not found", "text/plain")
+    @app.get("/web/{path:path}")
+    def web_file(path: str):
+        fp = static_path(path)
+        if fp == "":
+            return Response(b"forbidden", 403, media_type="text/plain")
+        if fp is None:
+            return Response(b"not found", 404, media_type="text/plain")
         with open(fp, "rb") as f:
             data = f.read()
-        return self._send(200, data, TYPES.get(os.path.splitext(fp)[1], "application/octet-stream"))
+        return Response(data, 200, media_type=TYPES.get(os.path.splitext(fp)[1], "application/octet-stream"), headers=nostore)
 
+    @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH"])
+    def not_found(path: str):
+        return Response(b"not found", 404, media_type="text/plain")
 
-def serve(host=None, port=None):
-    cfg = web_cfg()
-    host, port = host or cfg["host"], int(port or cfg["port"])
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    print(f"fate-wheel 控制台：http://localhost:{port}/web/console.html（监听 {host}:{port}）", flush=True)
-    try:
-        httpd.serve_forever()
-    finally:
-        httpd.server_close()
+    return app
 
 
 def main(argv=None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    port = int(argv[argv.index("--port") + 1]) if "--port" in argv else None
-    serve(port=port)
-    return 0
+    """fw web：就是后台本体（调度 + 控制台），前台运行便于排障；不能与 systemd 的 fw-daemon 同时运行（端口冲突）。"""
+    from fw import daemon
+    return daemon.main(argv)
 
 
 if __name__ == "__main__":

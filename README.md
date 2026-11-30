@@ -18,7 +18,7 @@
 数据源 ─► 采集 ─► 当日数据包 ─► 计算 ─► 数据门 ─► 上下文包 ─► LLM 决策循环 ─► 校验器 ─► 落库 / 日志 / 通知
 fw.sources  fw.collectors  data/daily   fw.compute         fw.agent.context  fw.llm.loop   fw.agent.validator
                                          └ fw.engine（规则引擎、估值、组合风险）       ▲ 只读函数按需取数
-编排：Prefect 3（systemd 常驻 server + worker）   存储：SQLite data/fw.db + 文件
+编排：单进程后台 fw-daemon（APScheduler + 进程内 Runner + 控制台网页，systemd 常驻）   存储：SQLite data/fw.db + 文件
 ```
 
 - **系统只算事实、状态、上限和证据**：每只标的的 `max_buy_qty` / `max_sell_qty`、触发器、风险标记都由 Python 算好；旧规则引擎的结论作为 `system_lean` 供模型对照。
@@ -34,17 +34,17 @@ fw.sources  fw.collectors  data/daily   fw.compute         fw.agent.context  fw.
 main.py              统一入口（WSL 里用包装命令 fw）
 src/fw/              全部代码
   sources/  engine/  collectors.py  compute.py  daily.py  schema.py
-  llm/  agent/  flows/  store/  jobs.py  cli.py  notify.py  console.py  tools/  util/
+  llm/  agent/  flows/  store/  daemon.py  control.py  webapp.py  jobs.py  cli.py  notify.py  console.py  tools/  util/
 src/tests/           单元测试（离线）
 prompts/  schemas/   决策 prompt 与 JSON Schema（schemas 由 setup/gen_schemas.py 生成）
 config/              system.json（运行模式）llm.json（模型）holidays.json（休市日）notify.json（通知渠道）
 data/                台账 portfolio/、规则参数 config/、日志 report/、数据包 daily/、fw.db（不入库）
 setup/               install.sh、systemd 单元、部署说明、微信桥接
-web/                 控制台页面（console.html + app.js + settings.js + style.css），由网页服务 fw-web 提供
+web/                 控制台页面（console.html + app.js + settings.js + style.css），由后台 fw-daemon 提供
 docs/                方案、业务规则、数据接口
 ```
 
-## 四、调度（`src/fw/flows/deployments.py`，Asia/Shanghai）
+## 四、调度（`src/fw/flows/schedule.py`，Asia/Shanghai；改了要重启后台）
 
 | flow | 时间 | 内容 |
 |---|---|---|
@@ -59,16 +59,16 @@ docs/                方案、业务规则、数据接口
 ## 五、快速开始
 
 ```bash
-bash setup/install.sh --systemd     # 依赖、数据库、Prefect server/worker、注册部署、fw 包装命令
-fw start                            # 启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启
-fw stop                             # 关闭服务
-fw view                             # 打开控制台 http://127.0.0.1:8765（数据由 fw-web 接口实时读取）
-fw ctl status                       # 今天的运行、通知、LLM 用量、部署与 worker
-fw ctl run premarket --force        # 手动跑一次盘前
+bash setup/install.sh --systemd     # 依赖、数据库、systemd 服务 fw-daemon、fw 包装命令
+fw start                            # 启动后台 fw-daemon（调度 + 作业 + 控制台网页，一个进程）；已在运行则重启
+fw stop                             # 关闭后台
+fw view                             # 打开控制台 http://127.0.0.1:8765（数据由后台接口实时读取）
+fw ctl status                       # 今天的运行与步骤、下次触发、暂停开关、后台心跳、通知、LLM 用量
+fw ctl run premarket --force        # 手动跑一次盘前（写命令队列，后台立即执行）
 fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（前端经 `/api/console/*` 接口向 fw-web 取数，后端每次请求现读本地数据）；「系统配置」页签编辑运行配置、规则参数、选股与信号配置，「服务运维」页签手动触发 flow、重启服务（说明见 `setup/README.md`「控制台网页服务」）。页面必须经 fw-web 打开。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（前端经 `/api/console/*` 接口向后台取数，后端每次请求现读本地数据）；「系统配置」页签编辑运行配置、规则参数、选股与信号配置，「服务运维」页签看调度与运行步骤、手动触发、暂停 / 恢复定时（说明见 `setup/README.md`「控制台」）。页面必须经后台打开。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。

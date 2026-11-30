@@ -100,16 +100,30 @@ class ConfigSaveTest(unittest.TestCase):
 
 
 class HttpGuardTest(unittest.TestCase):
+    """真实起一个 uvicorn（后台线程、随机端口）跑 create_app()，测本机 / 请求头限制、静态目录、命令接口。"""
+
     @classmethod
     def setUpClass(cls):
-        cls.httpd = W.ThreadingHTTPServer(("127.0.0.1", 0), W.Handler)
-        cls.port = cls.httpd.server_address[1]
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        import socket
+        import time
+        import uvicorn
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        cls.port = s.getsockname()[1]
+        s.close()
+        cls.server = uvicorn.Server(uvicorn.Config(W.create_app(), host="127.0.0.1", port=cls.port, log_level="error",
+                                                   access_log=False, lifespan="off"))
+        cls.thread = threading.Thread(target=cls.server.run, daemon=True)
+        cls.thread.start()
+        for _ in range(100):
+            if cls.server.started:
+                break
+            time.sleep(0.05)
 
     @classmethod
     def tearDownClass(cls):
-        cls.httpd.shutdown()
-        cls.httpd.server_close()
+        cls.server.should_exit = True
+        cls.thread.join(5)
 
     def req(self, method, path, headers=None, body=None):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, headers=headers or {},
@@ -124,13 +138,33 @@ class HttpGuardTest(unittest.TestCase):
         code, body = self.req("GET", "/api/configs")
         self.assertEqual(code, 200)
         self.assertIn("guards", [c["name"] for c in json.loads(body)])
+        self.assertEqual(self.req("GET", "/api/health")[0], 200)
         self.assertEqual(self.req("PUT", "/api/config?name=holidays", body={"text": "{}"})[0], 403)          # 缺请求头
-        self.assertEqual(self.req("POST", "/api/restart", headers={"X-FW-Console": "1", "Host": "evil.example"})[0], 403)
+        self.assertEqual(self.req("POST", "/api/pause", headers={"X-FW-Console": "1", "Host": "evil.example"},
+                                  body={"flow": "weekly"})[0], 403)
         self.assertEqual(self.req("GET", "/api/configs", headers={"Host": "evil.example:8765"})[0], 403)    # DNS 重绑定
         self.assertIn(self.req("GET", "/web/../config/system.json")[0], (403, 404))                         # 不出 web/ 目录
+        self.assertIn(self.req("GET", "/web/%2e%2e/config/system.json")[0], (403, 404))
+        self.assertEqual(self.req("GET", "/web/console.html")[0], 200)
         self.assertEqual(self.req("GET", "/data/fw.db")[0], 404)
         self.assertEqual(self.req("POST", "/api/run", headers={"X-FW-Console": "1"}, body={"flow": "rm"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/restart", headers={"X-FW-Console": "1"}, body={})[0], 404)   # 不再有重启接口
         self.assertEqual(self.req("GET", "/data/derived/console.js")[0], 404)                                # 不再有静态数据文件
+
+    def test_run_writes_command_queue(self):
+        from fw import control
+        with mock.patch.object(control, "enqueue", return_value=42) as enq, mock.patch.object(W, "_log"), \
+             mock.patch.object(control, "wait", return_value={"status": "failed", "error": "intraday 正在运行"}):
+            code, body = self.req("POST", "/api/run", headers={"X-FW-Console": "1"},
+                                  body={"flow": "intraday", "date": "2026-11-27", "slot": "10:15", "no_llm": True})
+        self.assertEqual(code, 400)
+        self.assertIn("后台拒绝", json.loads(body)["error"])
+        self.assertEqual(enq.call_args.args, ("intraday", "run", {"trigger": "console", "trade_date": "2026-11-27",
+                                                                 "slot": "10:15", "decide_llm": False}))
+        with mock.patch.object(control, "enqueue", return_value=43), mock.patch.object(W, "_log"), \
+             mock.patch.object(control, "wait", return_value={"status": "running", "error": None}):
+            code, body = self.req("POST", "/api/run", headers={"X-FW-Console": "1"}, body={"flow": "close"})
+        self.assertEqual((code, json.loads(body)["command_id"]), (200, 43))
 
     def test_console_sections_and_etag(self):
         from fw import console as K

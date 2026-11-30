@@ -24,7 +24,7 @@ lines = [
     f"FW_LLM_MODEL={main}",
     f"FW_LLM_API_KEY={key}",
     f"FW_LLM_HEADERS={hs}",
-    "# 备用：同一 provider 的 sonnet（Prefect 重试 decide 时切换）",
+    "# 备用：同一 provider 的 sonnet（decide 重试时切换）",
     "FW_LLM_FALLBACK_PROVIDER=anthropic",
     f"FW_LLM_FALLBACK_BASE_URL={base}",
     f"FW_LLM_FALLBACK_MODEL={fb}",

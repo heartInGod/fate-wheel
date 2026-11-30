@@ -1,14 +1,16 @@
 """服务启停与控制台：`fw start | stop | view`。
 
-  start          启动 Prefect server + worker + 控制台网页服务（systemd 系统服务）；已经在运行就重启，并等 server 健康检查通过
-  stop           关闭服务（网页 → worker → server）
-  view           打开控制台 http://localhost:<端口>/web/console.html（数据由网页服务按请求实时读取；需要服务在运行）
+  start          启动后台 fw-daemon（systemd 系统服务：调度 + 作业执行 + 控制台网页，一个进程）；已在运行就重启，
+                 并等 http://127.0.0.1:<端口>/api/health 通过
+  stop           关闭后台
+  view           打开控制台 http://localhost:<端口>/web/console.html（数据由后台按请求实时读取；需要后台在运行）
 
-服务单元见 setup/systemd/，由 setup/install.sh --systemd 安装；启停需要 sudo。
-重启 / 停止 worker 会中断正在运行的 flow（盘中时点被中断后要用 fw ctl run intraday --slot HH:MM --force 补跑）。
+服务单元见 setup/systemd/fw-daemon.service，由 setup/install.sh --systemd 安装；启停需要 sudo。
+重启 / 停止会中断正在运行的作业：下次启动时自动标记为崩溃，并在截止时间内补跑最近一个时点（盘前只补跑决策阶段）。
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -16,11 +18,12 @@ import sys
 import time
 import urllib.request
 
-from fw import common as C
+DAEMON = "fw-daemon"
 
-SERVER, WORKER, WEB = "fw-prefect-server", "fw-prefect-worker", "fw-web"
-HEALTH_URL = "http://127.0.0.1:4200/api/health"
-UI_URL = "http://127.0.0.1:4200"
+
+def health_url() -> str:
+    from fw import webapp
+    return f"http://127.0.0.1:{webapp.web_cfg()['port']}/api/health"
 
 
 def _systemctl(*args) -> int:
@@ -30,22 +33,23 @@ def _systemctl(*args) -> int:
     return subprocess.run(cmd).returncode
 
 
-def is_active(unit: str) -> bool:
+def is_active(unit: str = DAEMON) -> bool:
     r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
     return r.stdout.strip() == "active"
 
 
-def installed(unit: str) -> bool:
+def installed(unit: str = DAEMON) -> bool:
     r = subprocess.run(["systemctl", "cat", unit], capture_output=True, text=True)
     return r.returncode == 0
 
 
-def server_healthy(timeout=3) -> bool:
+def health(timeout=3) -> dict | None:
+    """后台健康检查结果；连不上返回 None（前台 fw web 运行时同样能查到）。"""
     try:
-        with urllib.request.urlopen(HEALTH_URL, timeout=timeout) as r:
-            return r.status == 200
+        with urllib.request.urlopen(health_url(), timeout=timeout) as r:
+            return json.loads(r.read()) if r.status == 200 else None
     except Exception:  # noqa: BLE001
-        return False
+        return None
 
 
 def _wait(pred, seconds: int) -> bool:
@@ -58,13 +62,12 @@ def _wait(pred, seconds: int) -> bool:
 
 
 def running_flows() -> list[str]:
-    """今天还在运行的 flow（job_runs.status=running），重启 / 停止前提示会被中断。"""
+    """还在运行的作业（job_runs.status=running），重启 / 停止前提示会被中断。"""
     try:
         from fw.store import db
         with db.session() as conn:
-            rows = conn.execute("SELECT flow, scheduled_at FROM job_runs WHERE status='running' AND trade_date=?",
-                                (C.today_str(),)).fetchall()
-        return [f"{r[0]}（计划 {str(r[1])[11:16]}）" for r in rows]
+            rows = conn.execute("SELECT flow, scheduled_at FROM job_runs WHERE status='running'").fetchall()
+        return [f"{r[0]}（计划 {str(r[1])[5:16].replace('T', ' ')}）" for r in rows]
     except Exception:  # noqa: BLE001
         return []
 
@@ -72,58 +75,44 @@ def running_flows() -> list[str]:
 def _warn_running(verb: str):
     busy = running_flows()
     if busy:
-        print(f"注意：{verb}会中断正在运行的 flow：{'、'.join(busy)}")
+        print(f"注意：{verb}会中断正在运行的作业：{'、'.join(busy)}（下次启动标记为崩溃，截止时间内自动补跑）")
 
 
 def status_line() -> str:
-    web = f"｜网页 {'运行中' if is_active(WEB) else '未运行'}" if installed(WEB) else "｜网页 未安装"
-    return (f"server {'运行中' if is_active(SERVER) else '未运行'}（健康检查 {'通过' if server_healthy() else '未通过'}）"
-            f"｜worker {'运行中' if is_active(WORKER) else '未运行'}{web}")
-
-
-def restart_backend() -> int:
-    """（重）启动 Prefect server → 等健康检查 → worker。不碰网页服务（网页上的「重启服务」走这里，避免把自己停掉）。"""
-    verb = "restart" if (is_active(SERVER) or is_active(WORKER)) else "start"
-    if _systemctl(verb, SERVER) != 0:
-        print(f"{SERVER} {verb} 失败，看 journalctl -u {SERVER} -n 50", file=sys.stderr)
-        return 1
-    if not _wait(server_healthy, 90):
-        print(f"server 90 秒内没有通过健康检查（{HEALTH_URL}），看 journalctl -u {SERVER} -n 50", file=sys.stderr)
-        return 1
-    if _systemctl(verb, WORKER) != 0:
-        print(f"{WORKER} {verb} 失败，看 journalctl -u {WORKER} -n 50", file=sys.stderr)
-        return 1
-    return 0 if _wait(lambda: is_active(WORKER), 30) else 1
+    h = health()
+    unit = ("运行中" if is_active() else "未运行") if installed() else "未安装"
+    hs = f"通过（pid {h.get('pid')}）" if h else "未通过"
+    return f"{DAEMON} {unit}｜健康检查 {hs}" + ("｜调度器未运行" if h and not h.get("scheduler") else "")
 
 
 def start() -> int:
-    was = is_active(SERVER) or is_active(WORKER)
+    if not installed():
+        print(f"{DAEMON} 未安装：运行 bash setup/install.sh --systemd（排障可前台运行 fw web）", file=sys.stderr)
+        return 1
+    was = is_active()
     if was:
         _warn_running("重启")
-    print(f"{'重启' if was else '启动'}服务：{SERVER} → {WORKER} → {WEB}")
-    rc = restart_backend()
-    if rc == 0 and installed(WEB):
-        if _systemctl("restart" if is_active(WEB) else "start", WEB) != 0 or not _wait(lambda: is_active(WEB), 15):
-            print(f"{WEB} 启动失败，看 journalctl -u {WEB} -n 50", file=sys.stderr)
-            rc = 1
-    elif rc == 0:
-        print(f"{WEB} 未安装：运行 bash setup/install.sh --systemd 安装后才能在网页上改配置", file=sys.stderr)
+    verb = "restart" if was else "start"
+    print(f"{'重启' if was else '启动'}后台：{DAEMON}")
+    if _systemctl(verb, DAEMON) != 0:
+        print(f"{DAEMON} {verb} 失败，看 journalctl -u {DAEMON} -n 50", file=sys.stderr)
+        return 1
+    if not _wait(lambda: health() is not None, 60):
+        print(f"60 秒内没有通过健康检查（{health_url()}），看 journalctl -u {DAEMON} -n 50", file=sys.stderr)
+        print(status_line())
+        return 1
     print(status_line())
-    if rc == 0:
-        from fw import webapp
-        print(f"控制台：{webapp.url()}；Prefect 界面：{UI_URL}")
-    return rc
+    from fw import webapp
+    print(f"控制台：{webapp.url()}")
+    return 0
 
 
 def stop() -> int:
-    units = [u for u in (WEB, WORKER, SERVER) if is_active(u)]
-    if not units:
-        print("服务没有在运行。")
+    if not is_active():
+        print("后台没有在运行。")
         return 0
     _warn_running("停止")
-    rc = 0
-    for u in units:
-        rc = rc or _systemctl("stop", u)
+    rc = _systemctl("stop", DAEMON)
     print(status_line())
     return rc
 
@@ -141,8 +130,8 @@ def _open(target: str) -> bool:
 
 
 def view() -> int:
-    if not is_active(WEB):
-        print(f"网页服务 {WEB} 没有运行：先执行 fw start（控制台数据由它按请求读取）", file=sys.stderr)
+    if health() is None:
+        print(f"后台没有运行（{health_url()} 连不上）：先执行 fw start（控制台数据由它按请求读取）", file=sys.stderr)
         return 1
     from fw import webapp
     target = webapp.url()
@@ -155,7 +144,7 @@ def view() -> int:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    cmd = argv[0] if argv else ""
     if cmd == "start":
         return start()
     if cmd == "stop":

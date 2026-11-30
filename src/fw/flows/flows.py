@@ -1,43 +1,28 @@
-"""五个 flow（premarket / intraday / close / weekly / maintenance）+ premarket_watchdog（开盘前补触发）。
+"""五个流程（premarket / intraday / close / weekly / maintenance）+ premarket_watchdog（开盘前补触发）。
 
-只做编排：调用顺序、依赖、重试、超时、并发、降级。业务逻辑在 fw.collectors / fw.compute / fw.agent / fw.jobs。
-联网 task 用全局并发 net=1（等同旧 fetch.lock；需先 `prefect gcl create net --limit 1`，不存在时不限流）。
+只做编排：步骤顺序、依赖、重试、超时、并发闸、降级，用 fw.flows.runner 的 StepSpec 表达；
+业务逻辑在 fw.collectors / fw.compute / fw.agent / fw.jobs。每个流程是 async 函数 run_xxx(ctx) → dict，
+由 fw-daemon 按 fw.flows.schedule 的调度表调用，也可用 `fw ctl run <作业> --local` 在命令行进程里直接跑。
+联网步骤 net=True（进程内 net=1，覆盖采集与检索）；模型决策 llm=True（llm=1）。
 """
 from __future__ import annotations
 
-import os
-import sys
-import time
-
-# worker 按文件路径加载本模块（entrypoint=src/fw/flows/flows.py），此时 src/ 不在 sys.path
-_SRC = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if _SRC not in sys.path:
-    sys.path.insert(0, _SRC)
-
-import fw  # noqa: E402,F401  同时把旧代码目录加入 sys.path
-from prefect import flow, get_run_logger, task
-from prefect.concurrency.sync import concurrency
+import asyncio
+import logging
 
 from fw import common as C
-from fw.flows.common import deadline_guard, mirror_end, mirror_start, on_flow_failure, sched_log
+from fw.flows import runner
+from fw.flows.common import deadline_guard, mirror_end, mirror_start, sched_log
+from fw.flows.runner import RunContext, StepSpec
 
 
 def _log():
-    try:
-        return get_run_logger()
-    except Exception:  # noqa: BLE001
-        import logging
-        return logging.getLogger("fw.flows")
+    return logging.getLogger("fw.flows")
 
 
-def _net():
-    return concurrency("net", occupy=1, strict=False)
+# ================================================================ 步骤（业务函数的薄包装：fn(ctx, 上游结果)）
 
-
-# ================================================================ tasks
-
-@task(name="sync_ledger", retries=1, retry_delay_seconds=30, timeout_seconds=300)
-def sync_ledger() -> dict:
+def sync_ledger(ctx, r) -> dict:
     """台账本身就在 fw.db；这里只把仍是文件的 thesis.json / 旧 signals jsonl 同步进库，并对账。"""
     from fw.store import ledger
     res = ledger.import_files(by="flow")
@@ -47,79 +32,72 @@ def sync_ledger() -> dict:
     return {**res, "reconcile_ok": rec["ok"], "issues": len(rec["issues"])}
 
 
-@task(name="collect_overnight", retries=2, retry_delay_seconds=[60, 180], timeout_seconds=1200, tags=["collect"])
-def collect_overnight(d: str, run_id: str) -> dict:
+def collect_overnight(ctx, r) -> dict:
     from fw import collectors
-    with _net():
-        return collectors.collect_overnight(d, run_id)
+    return collectors.collect_overnight(ctx.trade_date, ctx.run_id)
 
 
-@task(name="sync_archives", retries=2, retry_delay_seconds=[60, 180], timeout_seconds=1800, tags=["collect"])
-def sync_archives(d: str, run_id: str) -> dict:
+def sync_archives(ctx, r) -> dict:
     from fw import collectors
-    with _net():
-        return collectors.sync_archives(d, run_id)
+    return collectors.sync_archives(ctx.trade_date, ctx.run_id)
 
 
-@task(name="collect_main", retries=2, retry_delay_seconds=[60, 180], timeout_seconds=1800, tags=["collect"])
-def collect_main(d: str, run_id: str, _after=None) -> dict:
+def collect_main(ctx, r) -> dict:
     from fw import collectors
-    with _net():
-        return collectors.collect_main(d, run_id)
+    return collectors.collect_main(ctx.trade_date, ctx.run_id)
 
 
-@task(name="compute_premarket", retries=0, timeout_seconds=900)
-def compute_premarket(d: str, run_id: str, _after=None) -> dict:
+def compute_premarket(ctx, r) -> dict:
     from fw import compute
-    return compute.compute_premarket(d, run_id)
+    return compute.compute_premarket(ctx.trade_date, ctx.run_id)
 
 
-@task(name="research_digest", retries=0, timeout_seconds=2400, tags=["research"])
-def research_digest(d: str, run_id: str, _after=None) -> dict:
+def research_digest(ctx, r) -> dict:
     from fw.agent import research
-    with _net():
-        return research.research_digest(d, run_id)
+    return research.research_digest(ctx.trade_date, ctx.run_id)
 
 
-@task(name="data_gate", retries=0, timeout_seconds=120)
-def data_gate(d: str, run_id: str, _after=None) -> dict:
+def data_gate(ctx, r) -> dict:
+    """关键数据缺失 → 抛异常，下游（上下文、决策）不执行。"""
     from fw import compute
-    return compute.data_gate(d, run_id)
+    return compute.data_gate(ctx.trade_date, ctx.run_id)
 
 
-@task(name="build_context", retries=0, timeout_seconds=300)
-def build_context(d: str, task_: str, slot: str | None, late: bool, research: dict | None, run_id: str, _after=None) -> dict:
-    from fw.agent import context
-    return context.build(d, task_, slot, late=late, research=research, job_run_id=run_id)
+def build_context(task: str):
+    def fn(ctx, r) -> dict:
+        from fw.agent import context
+        return context.build(ctx.trade_date, task, ctx.slot, late=ctx.late, research=r.get("research_digest"),
+                             job_run_id=ctx.run_id)
+    return fn
 
 
-@task(name="decide", retries=1, retry_delay_seconds=30, timeout_seconds=1500, tags=["llm"])
-def decide(d: str, task_: str, slot: str | None, late: bool, run_id: str, _after=None) -> dict:
-    """第 1 次用默认模型；重试（Prefect task retry）时换备用模型。"""
-    from fw.agent import tasks
-    from fw.llm import config as LC
-    from prefect.runtime import task_run
-    attempt = int(getattr(task_run, "run_count", 1) or 1)
-    ref = "fallback" if attempt > 1 and LC.ready("fallback")[0] else None
-    return tasks.decide(d, task_, slot, run_id=run_id, late=late, model_ref=ref)
+def decide(task: str, slot_from_ctx: bool = True):
+    """第 1 次用默认模型；重试（第 2 次尝试）时换备用模型。"""
+    def fn(ctx, r) -> dict:
+        from fw.agent import tasks
+        from fw.llm import config as LC
+        ref = "fallback" if ctx.attempt > 1 and LC.ready("fallback")[0] else None
+        return tasks.decide(ctx.trade_date, task, ctx.slot if slot_from_ctx else None, run_id=ctx.run_id, late=ctx.late,
+                            model_ref=ref)
+    return fn
 
 
-@task(name="collect_intraday", retries=1, retry_delay_seconds=20, timeout_seconds=420, tags=["collect"])
-def collect_intraday(d: str, slot: str, run_id: str) -> dict:
-    from fw import collectors
-    with _net():
-        return collectors.collect_intraday(d, slot, run_id)
+def collect_intraday(slot: str | None = None):
+    def fn(ctx, r) -> dict:
+        from fw import collectors
+        return collectors.collect_intraday(ctx.trade_date, slot or ctx.slot, ctx.run_id)
+    return fn
 
 
-@task(name="compute_intraday", retries=0, timeout_seconds=300)
-def compute_intraday(d: str, slot: str, run_id: str, _after=None) -> dict:
+def compute_intraday(ctx, r) -> dict:
     from fw import compute
-    from fw.store import db
-    with db.session() as conn:
-        seen = {(r["code"], r["type"]): r["price"] for r in db.rows(
-            conn, "SELECT code, type, price FROM triggers WHERE trade_date=? AND source='fw' ORDER BY created_at", (d,))}
-    res = compute.compute_intraday(d, slot, run_id, seen)
     from fw.daily import DailyPack
+    from fw.store import db
+    d, slot = ctx.trade_date, ctx.slot
+    with db.session() as conn:
+        seen = {(x["code"], x["type"]): x["price"] for x in db.rows(
+            conn, "SELECT code, type, price FROM triggers WHERE trade_date=? AND source='fw' ORDER BY created_at", (d,))}
+    res = compute.compute_intraday(d, slot, ctx.run_id, seen)
     doc = DailyPack(d).read(f"compute/triggers_{slot.replace(':', '')}.json") or {}
     with db.session() as conn:
         for t in doc.get("triggers") or []:
@@ -130,180 +108,214 @@ def compute_intraday(d: str, slot: str, run_id: str, _after=None) -> dict:
     return res
 
 
-@task(name="evaluate_advices", retries=0, timeout_seconds=600)
-def evaluate_advices(d: str, _after=None) -> dict:
+def evaluate_advices(ctx, r) -> dict:
     from fw import jobs
-    return jobs.evaluate_advices(d, "15:05")
+    return jobs.evaluate_advices(ctx.trade_date, "15:05")
 
 
-@task(name="legacy_close", retries=0, timeout_seconds=3600)
-def legacy_close(d: str, _after=None) -> dict:
+def legacy_close(ctx, r) -> dict:
     from fw import jobs
-    return jobs.legacy_close(d)
+    return jobs.legacy_close(ctx.trade_date)
 
 
-@task(name="build_review_context", retries=0, timeout_seconds=300)
-def build_review_context(d: str, task_: str, _after=None) -> dict:
+def build_review_context(task: str):
+    def fn(ctx, r) -> dict:
+        from fw import jobs
+        return jobs.build_review_context(ctx.trade_date, task)
+    return fn
+
+
+def legacy_core_review(ctx, r) -> dict:
     from fw import jobs
-    return jobs.build_review_context(d, task_)
+    return jobs.legacy_core_review(ctx.trade_date)
 
 
-@task(name="legacy_core_review", retries=0, timeout_seconds=3600)
-def legacy_core_review(d: str) -> dict:
+def maintenance_job(ctx, r) -> dict:
     from fw import jobs
-    return jobs.legacy_core_review(d)
+    return jobs.maintenance(ctx.trade_date)
 
 
-@task(name="maintenance_job", retries=0, timeout_seconds=1800)
-def maintenance_job(d: str) -> dict:
-    from fw import jobs
-    return jobs.maintenance(d)
-
-
-@task(name="cleanup_prefect_runs", retries=0, timeout_seconds=600)
-def cleanup_prefect_runs(keep_days: int = 90) -> dict:
-    """删除 90 天前的 Prefect 运行记录，防止 prefect.db 膨胀。"""
-    import asyncio
+def cleanup_runs(ctx, r, keep_days: int = 90) -> dict:
+    """删除 90 天前的运行记录（job_runs / job_steps / 已结束的 job_commands），防止 fw.db 膨胀。"""
     import datetime as dt
-    from prefect.client.orchestration import get_client
-    from prefect.client.schemas.filters import FlowRunFilter, FlowRunFilterStartTime
-
-    async def run():
-        cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=keep_days)
-        n = 0
-        async with get_client() as client:
-            while True:
-                runs = await client.read_flow_runs(flow_run_filter=FlowRunFilter(start_time=FlowRunFilterStartTime(before_=cut)), limit=200)
-                if not runs:
-                    break
-                for r in runs:
-                    await client.delete_flow_run(r.id)
-                    n += 1
-        return n
-    try:
-        return {"deleted": asyncio.run(run())}
-    except Exception as e:  # noqa: BLE001
-        return {"error": str(e)[:200]}
+    from fw.store import db
+    cut = (C.now() - dt.timedelta(days=keep_days)).isoformat(timespec="seconds")
+    with db.session() as conn:
+        return {"job_runs": conn.execute("DELETE FROM job_runs WHERE started_at < ?", (cut,)).rowcount,
+                "job_steps": conn.execute("DELETE FROM job_steps WHERE started_at < ?", (cut,)).rowcount,
+                "job_commands": conn.execute("DELETE FROM job_commands WHERE status IN ('done', 'failed') AND created_at < ?",
+                                             (cut,)).rowcount}
 
 
-def _skip(g):
-    mirror_end(g, "skipped", g.reason)
+# ================================================================ 步骤表（重试 / 超时 / 并发参数与旧 Prefect task 一致）
+
+COLLECT = dict(retries=2, delays=(60, 180), net=True)
+SYNC = StepSpec("sync_ledger", sync_ledger, timeout_s=300, retries=1, delays=(30,))
+
+
+def DECIDE(task: str, after: str, slot_from_ctx: bool = True) -> StepSpec:  # noqa: N802
+    return StepSpec("decide", decide(task, slot_from_ctx), timeout_s=1500, retries=1, delays=(30,), llm=True, depends_on=(after,))
+
+
+PREMARKET_PREPARE = [
+    SYNC,
+    StepSpec("collect_overnight", collect_overnight, timeout_s=1200, depends_on=("sync_ledger",), **COLLECT),
+    StepSpec("sync_archives", sync_archives, timeout_s=1800, depends_on=("sync_ledger",), **COLLECT),
+    StepSpec("collect_main", collect_main, timeout_s=1800, depends_on=("collect_overnight",), **COLLECT),   # 读隔夜商品数据
+    StepSpec("compute_premarket", compute_premarket, timeout_s=900,
+             depends_on=("collect_overnight", "sync_archives", "collect_main")),
+    StepSpec("research_digest", research_digest, timeout_s=2400, net=True, optional=True, depends_on=("compute_premarket",)),
+    StepSpec("data_gate", data_gate, timeout_s=120, depends_on=("compute_premarket",)),
+    StepSpec("build_context", build_context("premarket"), timeout_s=300, depends_on=("data_gate", "research_digest")),
+]
+
+INTRADAY = [
+    SYNC,
+    StepSpec("collect_intraday", collect_intraday(), timeout_s=420, retries=1, delays=(20,), net=True, depends_on=("sync_ledger",)),
+    StepSpec("compute_intraday", compute_intraday, timeout_s=300, depends_on=("collect_intraday",)),
+    StepSpec("build_context", build_context("intraday"), timeout_s=300, depends_on=("compute_intraday",)),
+]
+
+CLOSE = [
+    StepSpec("collect_intraday", collect_intraday("15:05"), timeout_s=420, retries=1, delays=(20,), net=True),
+    StepSpec("evaluate_advices", evaluate_advices, timeout_s=600, depends_on=("collect_intraday",)),
+    StepSpec("legacy_close", legacy_close, timeout_s=3600, depends_on=("evaluate_advices",)),
+    StepSpec("build_review_context", build_review_context("review"), timeout_s=300, depends_on=("legacy_close",)),
+]
+
+WEEKLY = [
+    StepSpec("legacy_core_review", legacy_core_review, timeout_s=3600),
+    StepSpec("build_review_context", build_review_context("weekly"), timeout_s=300, depends_on=("legacy_core_review",)),
+]
+
+MAINTENANCE = [
+    StepSpec("maintenance_job", maintenance_job, timeout_s=1800),
+    StepSpec("cleanup_runs", cleanup_runs, timeout_s=600),
+]
+
+
+# ================================================================ 公共
+
+async def guard(ctx: RunContext, flow: str | None = None):
+    """守卫在线程里跑（交易日判断可能查行情接口），返回 (Guard, 解析后的 ctx)。"""
+    g = await asyncio.to_thread(deadline_guard, flow or ctx.job, ctx.trade_date, ctx.slot, ctx.force, None, ctx)
+    return g, ctx.with_(trade_date=g.trade_date, slot=g.slot, late=g.late, run_id=g.run_id)
+
+
+async def skip(g) -> dict:
+    await asyncio.to_thread(mirror_end, g, "skipped", g.reason)
     _log().info("跳过 %s %s：%s", g.flow, g.trade_date, g.reason)
     return {"skipped": g.reason, "guard": g.checks}
 
 
-def _wait_until(d: str, hm: str):
-    target = C.now().replace(hour=int(hm[:2]), minute=int(hm[3:5]), second=0, microsecond=0)
-    if d == C.today_str() and C.now() < target:
-        secs = (target - C.now()).total_seconds()
-        _log().info("等待到 %s 再决策（%.0f 秒）", hm, secs)
-        time.sleep(max(0, secs))
-
-
-# ================================================================ flows
-
-@flow(name="premarket", retries=0, timeout_seconds=3 * 3600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
-def premarket(trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
-    g = deadline_guard("premarket", trade_date, force=force)
-    if g.skip:
-        return _skip(g)
-    mirror_start(g)
-    d, rid = g.trade_date, g.run_id
-    sync_ledger()                                                   # 同步执行完成后才提交采集
-    a = collect_overnight.submit(d, rid)
-    b = sync_archives.submit(d, rid)
-    c = collect_main.submit(d, rid, _after=a)                       # 读隔夜商品数据，依赖 a
-    comp = compute_premarket(d, rid, _after=[a.result(), b.result(), c.result()])
-    r = research_digest.submit(d, rid, _after=comp)
-    gate = data_gate(d, rid, _after=comp)                           # 关键数据缺失 → 抛异常，下游不执行
-    rres = r.result(raise_on_failure=False)
-    research = rres if isinstance(rres, dict) else {"ok": False, "items": [], "error": str(rres)[:200]}
-    ctx = build_context(d, "premarket", None, g.late, research, rid, _after=gate)
-    out = {"trade_date": d, "late": g.late, "gate": gate, "context": ctx,
-           "research": {"ok": research.get("ok"), "n": research.get("n"), "n_ok": research.get("n_ok")}}
-    if decide_llm:
-        _wait_until(d, C.system_config().get("decide_not_before", "08:45"))
-        out["decision"] = decide(d, "premarket", None, g.late, rid, _after=ctx)
-    mirror_end(g, "completed", {k: v for k, v in out.items() if k in ("late", "decision", "research")}, gate.get("degraded"))
+async def finish(g, out: dict, keys=None, degraded=None) -> dict:
+    summary = {k: v for k, v in out.items() if keys is None or k in keys}
+    await asyncio.to_thread(mirror_end, g, "completed", summary, degraded)
     return out
 
 
-@flow(name="intraday", retries=0, timeout_seconds=840, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
-def intraday(slot: str | None = None, trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
+# ================================================================ 流程
+
+async def run_premarket(ctx: RunContext) -> dict:
+    """采集 → 计算 → 数据门 → 上下文（准备阶段）→ 等到 decide_not_before → 决策。
+    准备阶段完成后 job_runs.phase=decide：进程在等待期间重启，补跑同一 run_id 时只跑决策，不重复采集。"""
+    from fw.store import db, records
+    g, ctx = await guard(ctx, "premarket")
+    if g.skip:
+        return await skip(g)
+
+    def start():
+        with db.session() as conn:
+            phase = records.run_phase(conn, ctx.run_id)
+        mirror_start(g)
+        if phase != "decide":
+            with db.session() as conn:
+                records.run_phase(conn, ctx.run_id, "prepare")
+        return phase
+
+    def mark_decide():
+        with db.session() as conn:
+            records.run_phase(conn, ctx.run_id, "decide")
+
+    phase = await asyncio.to_thread(start)
+    out = {"trade_date": ctx.trade_date, "late": g.late}
+    gate = {}
+    if phase == "decide":
+        out["resumed"] = "准备阶段已在上次运行完成，只补跑决策"
+        sched_log(f"premarket {ctx.trade_date} 准备阶段已完成（{ctx.run_id}），只补跑决策")
+    else:
+        r = await runner.run(PREMARKET_PREPARE, ctx)
+        gate, research = r["data_gate"], r["research_digest"] or {}
+        out.update(gate=gate, context=r["build_context"],
+                   research={"ok": research.get("ok"), "n": research.get("n"), "n_ok": research.get("n_ok")})
+        await asyncio.to_thread(mark_decide)
+    if ctx.decide_llm:
+        await runner.sleep_until(ctx, C.system_config().get("decide_not_before", "08:45"))
+        r = await runner.run([DECIDE("premarket", "build_context")], ctx, {"build_context": out.get("context")})
+        out["decision"] = r["decide"]
+    return await finish(g, out, ("late", "decision", "research", "resumed"), (gate or {}).get("degraded"))
+
+
+async def run_intraday(ctx: RunContext) -> dict:
     """每个时点都调用 LLM（v0.2：触发器只是信号属性，不再由「有无新触发」决定是否决策）。"""
-    g = deadline_guard("intraday", trade_date, slot, force=force)
+    g, ctx = await guard(ctx, "intraday")
     if g.skip:
-        return _skip(g)
-    mirror_start(g)
-    d, s, rid = g.trade_date, g.slot, g.run_id
-    sync_ledger()
-    snap = collect_intraday(d, s, rid)
-    comp = compute_intraday(d, s, rid, _after=snap)
-    ctx = build_context(d, "intraday", s, g.late, None, rid, _after=comp)
-    out = {"slot": s, "triggers": comp, "context": ctx}
-    if decide_llm:
-        out["decision"] = decide(d, "intraday", s, g.late, rid, _after=ctx)
-    mirror_end(g, "completed", out)
-    return out
+        return await skip(g)
+    await asyncio.to_thread(mirror_start, g)
+    specs = INTRADAY + ([DECIDE("intraday", "build_context")] if ctx.decide_llm else [])
+    r = await runner.run(specs, ctx)
+    out = {"slot": ctx.slot, "triggers": r["compute_intraday"], "context": r["build_context"]}
+    if ctx.decide_llm:
+        out["decision"] = r["decide"]
+    return await finish(g, out)
 
 
-@flow(name="close", retries=0, timeout_seconds=3 * 3600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
-def close(trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
-    g = deadline_guard("close", trade_date, force=force)
+async def run_close(ctx: RunContext) -> dict:
+    g, ctx = await guard(ctx, "close")
     if g.skip:
-        return _skip(g)
-    mirror_start(g)
-    d, rid = g.trade_date, g.run_id
-    snap = collect_intraday(d, "15:05", rid)
-    ev = evaluate_advices(d, _after=snap)
-    legacy = legacy_close(d, _after=ev)
-    ctx = build_review_context(d, "review", _after=legacy)
-    out = {"evaluate": ev, "legacy": legacy, "context": ctx}
-    if decide_llm:
-        out["review"] = decide(d, "review", None, g.late, rid, _after=ctx)
-    mirror_end(g, "completed", out)
-    return out
+        return await skip(g)
+    await asyncio.to_thread(mirror_start, g)
+    specs = CLOSE + ([DECIDE("review", "build_review_context", slot_from_ctx=False)] if ctx.decide_llm else [])
+    r = await runner.run(specs, ctx)
+    out = {"evaluate": r["evaluate_advices"], "legacy": r["legacy_close"], "context": r["build_review_context"]}
+    if ctx.decide_llm:
+        out["review"] = r["decide"]
+    return await finish(g, out)
 
 
-@flow(name="weekly", retries=0, timeout_seconds=3 * 3600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
-def weekly(trade_date: str | None = None, force: bool = False, decide_llm: bool = True) -> dict:
-    g = deadline_guard("weekly", trade_date, force=force)
+async def run_weekly(ctx: RunContext) -> dict:
+    g, ctx = await guard(ctx, "weekly")
     if g.skip:
-        return _skip(g)
-    mirror_start(g)
-    d, rid = g.trade_date, g.run_id
-    core = legacy_core_review(d)
-    ctx = build_review_context(d, "weekly", _after=core)
-    out = {"core_review": core, "context": ctx}
-    if decide_llm:
-        out["weekly"] = decide(d, "weekly", None, g.late, rid, _after=ctx)
-    mirror_end(g, "completed", out)
-    return out
+        return await skip(g)
+    await asyncio.to_thread(mirror_start, g)
+    specs = WEEKLY + ([DECIDE("weekly", "build_review_context", slot_from_ctx=False)] if ctx.decide_llm else [])
+    r = await runner.run(specs, ctx)
+    out = {"core_review": r["legacy_core_review"], "context": r["build_review_context"]}
+    if ctx.decide_llm:
+        out["weekly"] = r["decide"]
+    return await finish(g, out)
 
 
-@flow(name="maintenance", retries=0, timeout_seconds=3600, on_failure=[on_flow_failure], on_crashed=[on_flow_failure])
-def maintenance(trade_date: str | None = None, force: bool = False) -> dict:
-    g = deadline_guard("maintenance", trade_date, force=force)
+async def run_maintenance(ctx: RunContext) -> dict:
+    g, ctx = await guard(ctx, "maintenance")
     if g.skip:
-        return _skip(g)
-    mirror_start(g)
-    out = {"maintenance": maintenance_job(g.trade_date), "prefect": cleanup_prefect_runs()}
-    mirror_end(g, "completed", out)
-    return out
+        return await skip(g)
+    await asyncio.to_thread(mirror_start, g)
+    r = await runner.run(MAINTENANCE, ctx)
+    return await finish(g, {"maintenance": r["maintenance_job"], "cleanup": r["cleanup_runs"]})
 
 
-@flow(name="premarket_watchdog", retries=0, timeout_seconds=300)
-def premarket_watchdog(trade_date: str | None = None) -> dict:
-    """开盘前兜底（与框架的补跑行为无关）：今天没有 premarket 运行记录（或已失败/跳过）就主动触发一次。
+async def run_watchdog(ctx: RunContext) -> dict:
+    """开盘前兜底：今天没有 premarket 运行记录（或已失败 / 跳过 / 崩溃）就往命令队列放一条盘前运行，后台一秒内执行。
     交易日 / 截止 09:20 / 「今天还没有盘前运行记录」都由守卫规则（config/guards.json）判断。"""
-    g = deadline_guard("premarket_watchdog", trade_date)
+    g, ctx = await guard(ctx, "premarket_watchdog")
     if g.skip:
         return {"skipped": g.reason, "guard": g.checks}
-    d = g.trade_date
-    from prefect.deployments import run_deployment
-    fr = run_deployment("premarket/premarket", parameters={"trade_date": d}, timeout=0)
-    sched_log(f"premarket_watchdog：{d} 没有盘前运行记录，已补触发 {getattr(fr, 'id', '')}")
+    d = ctx.trade_date
+    from fw import control
     from fw.agent import output
-    output.alert("盘前补触发", f"{d} 到 {C.now().strftime('%H:%M')} 仍没有盘前运行记录，已主动触发一次", d,
-                 dedup_key=f"watchdog-{d}")
-    return {"triggered": str(getattr(fr, "id", ""))}
+    cid = await asyncio.to_thread(control.enqueue, "premarket", "run", {"trade_date": d, "trigger": "watchdog"})
+    sched_log(f"premarket_watchdog：{d} 没有盘前运行记录，已补触发（命令 {cid}）")
+    await asyncio.to_thread(output.alert, "盘前补触发", f"{d} 到 {C.now().strftime('%H:%M')} 仍没有盘前运行记录，已主动触发一次", d,
+                            None, f"watchdog-{d}")
+    return {"triggered": cid}

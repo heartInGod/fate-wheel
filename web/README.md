@@ -1,6 +1,6 @@
 # web/ · 控制台
 
-纯静态页面 + 原生 JS，无构建步骤，由网页服务 fw-web（`src/fw/webapp.py`，http://localhost:8765）提供：
+纯静态页面 + 原生 JS，无构建步骤，由后台 fw-daemon 内的网页服务（`src/fw/webapp.py`，http://localhost:8765）提供：
 
 - `console.html`：页面骨架，引用同目录的 `style.css`、`app.js`、`settings.js`。
 - `app.js`：持仓总览 / 股市追踪 / 分析日志 / 操作日志。
@@ -23,7 +23,7 @@
 ## 打开
 
 ```bash
-fw start   # 启动服务（含 fw-web）
+fw start   # 启动后台 fw-daemon（含控制台网页）
 fw view    # 用默认浏览器打开 http://localhost:8765/web/console.html
 ```
 
