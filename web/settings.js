@@ -1,5 +1,5 @@
 /* 两个页签（需经网页服务 fw-web 打开，http://localhost:8765；双击 file:// 打开只显示提示）：
-   #service          服务运维：服务状态、今天的运行、手动触发 flow、重启服务、刷新控制台数据
+   #service          服务运维：服务状态、今天的运行、手动触发 flow、重启服务
    #settings/<name>  系统配置：编辑 config/ data/config/ signals/ 下的配置
    写操作带请求头 X-FW-Console: 1（服务端据此拒绝其他网站发起的请求）。 */
 (function () {
@@ -66,7 +66,6 @@
           <h3 style="margin-top:16px">服务</h3>
           <div class="cfg-form">
             <button class="btn" id="btnRestart">重启服务（Prefect server + worker）</button>
-            <button class="btn" id="btnConsole">刷新控制台数据</button>
           </div>
           <pre class="cfg-out" id="opsOut">${esc(st.msg)}</pre>
         </div>
@@ -100,11 +99,6 @@
       if (!confirm(`确认重启 Prefect server 和 worker？${busy}\n网页服务本身不重启。`)) return;
       try { await api('POST', '/api/restart'); st.msg = '已开始重启，完成后这里会更新状态…'; out('opsOut', st.msg); watchRestart(); }
       catch (e) { out('opsOut', '重启失败：' + e.message, true); }
-    };
-    document.getElementById('btnConsole').onclick = async () => {
-      out('opsOut', '正在生成控制台数据…');
-      try { const r = await api('POST', '/api/console/refresh'); st.msg = r.message + '\n刷新页面后生效。'; out('opsOut', st.msg); }
-      catch (e) { out('opsOut', '生成失败：' + e.message, true); }
     };
   }
 

@@ -2,9 +2,7 @@
 
   start          启动 Prefect server + worker + 控制台网页服务（systemd 系统服务）；已经在运行就重启，并等 server 健康检查通过
   stop           关闭服务（网页 → worker → server）
-  view [--no-refresh]
-                 打开控制台：网页服务在运行就打开 http://localhost:<端口>/web/console.html（可改配置、触发 flow、重启服务），
-                 否则直接打开 web/console.html（只读）。默认先用本地缓存刷新控制台数据，不联网
+  view           打开控制台 http://localhost:<端口>/web/console.html（数据由网页服务按请求实时读取；需要服务在运行）
 
 服务单元见 setup/systemd/，由 setup/install.sh --systemd 安装；启停需要 sudo。
 重启 / 停止 worker 会中断正在运行的 flow（盘中时点被中断后要用 fw ctl run intraday --slot HH:MM --force 补跑）。
@@ -23,7 +21,6 @@ from fw import common as C
 SERVER, WORKER, WEB = "fw-prefect-server", "fw-prefect-worker", "fw-web"
 HEALTH_URL = "http://127.0.0.1:4200/api/health"
 UI_URL = "http://127.0.0.1:4200"
-CONSOLE_HTML = os.path.join(C.ROOT, "web", "console.html")
 
 
 def _systemctl(*args) -> int:
@@ -132,12 +129,10 @@ def stop() -> int:
 
 
 def _open(target: str) -> bool:
-    """WSL 里用 Windows 默认浏览器打开（网址或本地文件）；其余环境用 xdg-open。"""
+    """WSL 里用 Windows 默认浏览器打开网址；其余环境用 xdg-open。"""
     if shutil.which("wslview"):
         return subprocess.run(["wslview", target]).returncode == 0
     if shutil.which("explorer.exe"):
-        if not target.startswith("http"):
-            target = subprocess.run(["wslpath", "-w", target], capture_output=True, text=True).stdout.strip()
         subprocess.run(["explorer.exe", target])   # explorer.exe 成功时也常返回 1，不以返回码判断
         return True
     if shutil.which("xdg-open"):
@@ -145,27 +140,16 @@ def _open(target: str) -> bool:
     return False
 
 
-def view(refresh=True) -> int:
-    if refresh:
-        print("刷新控制台数据（本地缓存，不联网）…")
-        r = subprocess.run([sys.executable, os.path.join(C.ROOT, "main.py"), "console"], cwd=C.ROOT,
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode != 0:
-            print(f"控制台数据刷新失败（rc={r.returncode}），打开上次生成的数据：{(r.stderr or r.stdout).strip()[-300:]}",
-                  file=sys.stderr)
-    if is_active(WEB):
-        from fw import webapp
-        target = webapp.url()
-    else:
-        target = CONSOLE_HTML
-        print("网页服务没有运行，打开只读页面（改配置 / 触发 flow 需要先 fw start）")
-    if target == CONSOLE_HTML and not os.path.exists(CONSOLE_HTML):
-        print(f"找不到 {CONSOLE_HTML}", file=sys.stderr)
+def view() -> int:
+    if not is_active(WEB):
+        print(f"网页服务 {WEB} 没有运行：先执行 fw start（控制台数据由它按请求读取）", file=sys.stderr)
         return 1
+    from fw import webapp
+    target = webapp.url()
     if not _open(target):
         print(f"没有可用的打开方式，请手动打开：{target}")
         return 1
-    print(f"已打开控制台：{target if target.startswith('http') else C.relpath(target)}")
+    print(f"已打开控制台：{target}")
     return 0
 
 
@@ -177,7 +161,7 @@ def main(argv=None) -> int:
     if cmd == "stop":
         return stop()
     if cmd == "view":
-        return view(refresh="--no-refresh" not in rest)
+        return view()
     print(__doc__)
     return 2
 

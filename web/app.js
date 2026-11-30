@@ -1,24 +1,38 @@
 /* fate-wheel 控制台页面逻辑（入口 web/console.html）。 */
-/* 数据由 data/derived/console.js 注入 window.FW_CONSOLE_DATA；HTTP 场景回退 fetch JSON。 */
-/* 数据由 Python 侧 fw console 聚合生成：
-   - data/derived/console.js  → <script src> 注入 window.FW_CONSOLE_DATA（双击本页即可加载）
-   - data/derived/console.json → 通过 HTTP 访问时的 fetch 回退
-   本页不内嵌任何数据。 */
-let D = null;
+/* 数据全部经网页服务 fw-web 的接口按页签读取：GET /api/console/<portfolio|watch|core|logs|operations>，
+   后端每次请求现读台账 / 数据库 / 缓存（src/fw/console.py）。各页签返回的字段合并进全局 D。
+   切换页签和每分钟会带 If-None-Match 重新请求当前页签用到的数据，返回 304（没变化）就不重画。 */
+const D = {};
+const DATA_TAGS = {};
+const SECTIONS = ['portfolio', 'watch', 'core', 'logs', 'operations'];
+let dataAt = null;
+async function fetchSections(names){
+  const changed = [];
+  await Promise.all(names.map(async n => {
+    const r = await fetch('/api/console/' + n, {cache: 'no-store', headers: DATA_TAGS[n] ? {'If-None-Match': DATA_TAGS[n]} : {}});
+    if(r.status === 304) return;
+    if(!r.ok) throw new Error(n + '：HTTP ' + r.status);
+    const body = await r.json();
+    DATA_TAGS[n] = r.headers.get('ETag');
+    Object.assign(D, body);
+    changed.push(n);
+  }));
+  dataAt = new Date();
+  return changed;
+}
 async function loadConsoleData(){
-  if(window.FW_CONSOLE_DATA){
-    D = window.FW_CONSOLE_DATA;
-    return true;
+  const view = document.getElementById('view');
+  if(location.protocol === 'file:'){
+    view.innerHTML = '<div class="card empty"><b>需要通过网页服务打开</b>控制台数据由网页服务 fw-web 按请求读取。请在 WSL 里运行 <code>fw start</code>，再用 <code>fw view</code> 打开（http://localhost:8765/web/console.html）。</div>';
+    return false;
   }
+  view.innerHTML = '<div class="card section empty">读取中…</div>';
   try{
-    const r = await fetch('../data/derived/console.json', {cache:'no-store'});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    D = await r.json();
+    await fetchSections(SECTIONS);
     return true;
   }catch(e){
-    document.getElementById('view').innerHTML =
-      '<div class="card empty"><b>数据加载失败</b>无法读取控制台数据：'+String(e&&e.message||e)+
-      '<br>请先运行 <code>fw console</code> 生成 data/derived/console.js（或 console.json）。</div>';
+    view.innerHTML = '<div class="card empty"><b>数据加载失败</b>' + String(e && e.message || e) +
+      '<br>请确认网页服务在运行（<code>fw start</code>），服务日志：<code>journalctl -u fw-web -n 50</code>。</div>';
     return false;
   }
 }
@@ -105,14 +119,20 @@ function md(src){
 
 /* ---------------- state ---------------- */
 const S={live:{},liveIdx:{},rate:D.hkd_cny||0.85,liveAt:null,liveOk:false,auto:true,timer:null,sort:{k:'mv',asc:false},klines:{},hf:'all',sf:'all'};
-const stocks=D.stocks;
-const cands=(D.cands||[]).filter(c=>!stocks.some(s=>s.code===c.code));
-const allS=[...stocks,...cands];   /* 个股详情：持仓 + 候选区 */
-const byCode=Object.fromEntries(allS.map(s=>[s.code,s]));
-const findS=code=>byCode[code]||allS.find(s=>String(s.code).replace(/\D/g,'')===String(code||'').replace(/\D/g,''));
-allS.forEach(s=>{S.klines[s.code]=s.kline||[]});
 const IDX_NAMES={sh000001:'上证指数',sz399001:'深证成指',sz399006:'创业板指',sh000688:'科创50',hkHSI:'恒生指数',hkHSTECH:'恒生科技',usNDX:'纳斯达克100',usIXIC:'纳斯达克',usINX:'标普500',usDJI:'道琼斯'};
-const idxSyms=(D.indices.length?D.indices.map(x=>x.symbol):Object.keys(IDX_NAMES)).filter(Boolean);
+let stocks=[],cands=[],allS=[],byCode={},idxSyms=[];
+/* portfolio 数据到达（首次或有变化）时重建派生列表；浏览器已实时拉到的更长日 K 保留 */
+function applyPortfolio(){
+  stocks=D.stocks||[];
+  cands=(D.cands||[]).filter(c=>!stocks.some(s=>s.code===c.code));
+  allS=[...stocks,...cands];   /* 个股详情：持仓 + 候选区 */
+  byCode=Object.fromEntries(allS.map(s=>[s.code,s]));
+  allS.forEach(s=>{const k=s.kline||[];if(!S.klines[s.code]||S.klines[s.code].length<=k.length)S.klines[s.code]=k});
+  idxSyms=((D.indices||[]).length?D.indices.map(x=>x.symbol):Object.keys(IDX_NAMES)).filter(Boolean);
+  if(!S.liveOk&&D.hkd_cny)S.rate=D.hkd_cny;
+}
+applyPortfolio();
+const findS=code=>byCode[code]||allS.find(s=>String(s.code).replace(/\D/g,'')===String(code||'').replace(/\D/g,''));
 
 function quoteOf(s){
   const L=S.live[s.code]||(s.cand?S.live['w:'+s.code]:null),sn=s.snap||{};
@@ -410,7 +430,7 @@ function stockView(code){
 /* ---------- logs ---------- */
 const LF={kind:'all'};
 function logsView(date){
-  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>盘前 flow 每个交易日、交易时段每 10 分钟运行一次，结论会写入 data/report/yyyyMMdd.md，重新生成控制台后显示在这里。</div>`;return}
+  if(!D.logs.length){$('#view').innerHTML=`<div class="card section empty"><b>还没有分析日志</b>盘前 flow 每个交易日、交易时段每 15 分钟运行一次，结论写入 data/report/yyyyMMdd.md 后会自动显示在这里。</div>`;return}
   const day=D.logs.find(x=>x.date===date)||D.logs[0];
   const nav=D.logs.map(x=>{const n=x.sections.reduce((a,s)=>a+s.signals.length,0),sent=x.sections.filter(s=>nstat(s).startsWith('已发送')).length;
     return `<a href="#logs/${x.date}" class="${x.date===day.date?'on':''}"><span>${x.date}</span><span class="small muted">${x.sections.length} 次${sent?` · <span class="up">提醒${sent}</span>`:''}</span></a>`}).join('');
@@ -617,9 +637,34 @@ window.addEventListener('hashchange',()=>{
   lastRoute=location.hash;
   render(false);
   if(tab!==prev)window.scrollTo(0,0);   // 同一页签内切换（如配置项、日志日期）不跳回顶部
+  syncData();
 });
-$('#btnRefresh').onclick=()=>refreshLive();
+
+/* ---------------- 接口数据同步 ---------------- */
+const TAB_SECTIONS={overview:['portfolio','core'],stock:['portfolio','core','logs'],watch:['watch','core','portfolio'],
+  core:['core','portfolio'],logs:['logs'],ops:['operations','logs']};
+let syncing=false;
+async function syncData(){
+  const tab=currentRoute().tab,need=TAB_SECTIONS[tab];
+  if(!need||syncing)return;
+  syncing=true;
+  let changed=[];
+  try{changed=await fetchSections(need)}catch(e){/* 网页服务暂时不可用：保留现有数据 */}
+  finally{syncing=false}
+  renderFoot();
+  if(!changed.length)return;
+  if(changed.includes('portfolio'))applyPortfolio();
+  if(currentRoute().tab!==tab)return;
+  if(tab==='logs'||tab==='ops'){const y=window.scrollY;render(false);window.scrollTo(0,y)}else render(true);
+}
+function renderFoot(){
+  const t=dataAt?dataAt.toTimeString().slice(0,8):'-';
+  $('#foot').innerHTML=`数据读取于 ${t}（切换页签与每分钟自动更新）· 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
+}
+setInterval(()=>{if(!document.hidden)syncData()},60000);
+
+$('#btnRefresh').onclick=()=>{refreshLive();syncData()};
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
-$('#foot').innerHTML=`数据生成于 ${esc(D.generated_at)} · 行情快照 ${esc(D.snapshot_at||'-')} · 实时价格来自腾讯财经，每 30 秒刷新 · 仅供参考，不构成投资建议`;
+renderFoot();
 setStatus('snap');render(false);setAuto(true);refreshLive();
 })();

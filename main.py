@@ -20,7 +20,7 @@
   fw thesis list|check|propose ...     维护持仓定位与前提（thesis.json 只经此命令写）
 
 规则引擎与工具（收盘 flow 也会调用）：
-  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw console | fw notify --file F
+  fw evaluate [--date D] | fw calibrate [show] | fw core review | fw notify --file F
 
   fw logs [tail N|days N|path]   fw list   fw test
 """
@@ -35,10 +35,10 @@ if SRC not in sys.path:
 
 # 命令 -> (模块, 说明)
 COMMANDS = {
-    "start":     ("fw.service", "启动服务（Prefect server + worker）；已在运行则重启"),
+    "start":     ("fw.service", "启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启"),
     "stop":      ("fw.service", "关闭服务"),
     "view":      ("fw.service", "打开控制台"),
-    "web":       ("fw.webapp", "控制台网页服务（系统配置 / 触发 flow / 重启服务；只监听 127.0.0.1）"),
+    "web":       ("fw.webapp", "控制台网页服务（页面与数据接口、系统配置、触发 flow、重启服务；只监听 127.0.0.1）"),
     "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
     "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
     "flows":     ("fw.cli", "Prefect 部署：deploy"),
@@ -48,7 +48,6 @@ COMMANDS = {
     "evaluate":  ("fw.engine.evaluate", "规则引擎信号的收盘评估"),
     "calibrate": ("fw.engine.calibrate", "动态阈值校准（写 rules_auto.json）"),
     "core":      ("fw.engine.core_value", "长线价值仓：目标价与复查（core review）"),
-    "console":   ("fw.console", "生成控制台数据（web/console.html 读取 data/derived/console.js）"),
     "notify":    ("fw.notify", "统一通知出口（飞书 / 微信，见 config/notify.json）"),
     # 引擎模块自带的命令行（排障 / 人工查看）
     "signals":   ("fw.engine.signals_engine", "规则引擎预览：signals --no-record / --mode premarket"),

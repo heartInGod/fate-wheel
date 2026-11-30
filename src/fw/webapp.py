@@ -1,14 +1,15 @@
 """控制台网页服务：控制台页面 + 系统配置 / 运维 API（systemd 服务 fw-web，由 fw start 启动；只监听 127.0.0.1）。
 
   GET  /                          → /web/console.html
-  GET  /web/<文件>                控制台页面；GET /data/derived/console.js|console.json 控制台数据
+  GET  /web/<文件>                控制台页面（web/ 下的静态文件）
+  GET  /api/console/<页签>       控制台数据：portfolio | watch | core | logs | operations（每次请求现读本地文件；
+                                 带 ETag，请求头 If-None-Match 相同时返回 304）
   GET  /api/status                服务状态、运行模式、今天各 flow 的运行
   GET  /api/configs               可在后台修改的配置清单
   GET  /api/config?name=<名>      读取一份配置（密钥字段脱敏）
   PUT  /api/config?name=<名>      保存：body {"text": "<JSON 文本>"} → 解析 → 逐文件校验 → 备份旧版本 → 原子写
   POST /api/run                   手动触发 flow：{flow, date?, slot?, force?, no_llm?}，经 Prefect 部署提交给 worker
   POST /api/restart               重启 Prefect server + worker（不重启网页服务自身）
-  POST /api/console/refresh       用本地缓存重新生成控制台数据
 
 写操作必须带请求头 X-FW-Console: 1，且 Host 必须是本机（防跨站请求与 DNS 重绑定）。
 配置保存前的旧版本在 ~/.fate-wheel/backup/config/，每次修改写系统运行日志（logs/<日>/ops.log，logger=config）。
@@ -16,6 +17,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -32,7 +34,6 @@ MASK = "••••••"
 SECRET_KEYS = {"token", "secret", "password", "api_key", "app_secret", "webhook", "access_token"}
 FLOWS = ("premarket", "intraday", "close", "weekly", "stock_selection", "maintenance")
 STATIC = {"web": os.path.join(C.ROOT, "web")}
-DATA_FILES = {"/data/derived/console.js", "/data/derived/console.json"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".json": "application/json; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
 
@@ -287,14 +288,6 @@ def restart() -> dict:
     return {"started": True, "interrupted": busy}
 
 
-def refresh_console() -> dict:
-    r = subprocess.run([sys.executable, os.path.join(C.ROOT, "main.py"), "console"], cwd=C.ROOT, capture_output=True,
-                       text=True, timeout=300)
-    if r.returncode != 0:
-        raise ValueError(f"生成失败：{(r.stderr or r.stdout).strip()[-300:]}")
-    return {"message": r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "已生成"}
-
-
 # ================================================================ HTTP
 
 class Handler(BaseHTTPRequestHandler):
@@ -335,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path in ("/", "/web", "/web/"):
                 return self._send(302, b"", extra={"Location": "/web/console.html"})
+            if u.path.startswith("/api/console/"):
+                return self._console(u.path[len("/api/console/"):])
             if u.path == "/api/status":
                 return self._json(200, {**status(), "restart": _restart_state})
             if u.path == "/api/configs":
@@ -378,18 +373,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, run_flow(self._body()))
             if u.path == "/api/restart":
                 return self._json(200, restart())
-            if u.path == "/api/console/refresh":
-                return self._json(200, refresh_console())
             return self._json(404, {"error": "not found"})
         except (ValueError, subprocess.TimeoutExpired) as e:
             return self._json(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001
             return self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
+    def _console(self, name: str):
+        from fw import console as K
+        if name not in K.SECTIONS:
+            return self._json(404, {"error": f"没有这个页签的数据：{name}"})
+        body = json.dumps(K.section(name), ensure_ascii=False, default=str).encode("utf-8")
+        tag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+        if self.headers.get("If-None-Match") == tag:
+            return self._send(304, b"", extra={"ETag": tag})
+        return self._send(200, body, extra={"ETag": tag})
+
     def _static(self, path: str):
-        if path in DATA_FILES:
-            fp = os.path.join(C.ROOT, path.lstrip("/"))
-        elif path.startswith("/web/"):
+        if path.startswith("/web/"):
             base = STATIC["web"]
             fp = os.path.normpath(os.path.join(base, urllib.parse.unquote(path[len("/web/"):])))
             if not fp.startswith(base + os.sep):

@@ -32,9 +32,8 @@
 </main>
 
 
-<!-- 控制台数据：console.js 注入 window.FW_CONSOLE_DATA（script 加载，file:// 下无需服务）。
-     样式与逻辑已拆到 web/style.css、web/app.js；服务运维与系统配置页在 web/settings.js（需经 fw-web 网页服务打开）。 -->
-<script src="../data/derived/console.js"></script>
+<!-- 数据由 app.js 经网页服务 fw-web 的 /api/console/* 读取（必须经 http://localhost:8765 打开）。
+     样式 web/style.css，页面逻辑 web/app.js，服务运维与系统配置页 web/settings.js。 -->
 <script src="settings.js"></script>
 <script src="app.js"></script>
 </body>

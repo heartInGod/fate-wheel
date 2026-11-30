@@ -130,6 +130,25 @@ class HttpGuardTest(unittest.TestCase):
         self.assertIn(self.req("GET", "/web/../config/system.json")[0], (403, 404))                         # 不出 web/ 目录
         self.assertEqual(self.req("GET", "/data/fw.db")[0], 404)
         self.assertEqual(self.req("POST", "/api/run", headers={"X-FW-Console": "1"}, body={"flow": "rm"})[0], 400)
+        self.assertEqual(self.req("GET", "/data/derived/console.js")[0], 404)                                # 不再有静态数据文件
+
+    def test_console_sections_and_etag(self):
+        from fw import console as K
+        fake = {"portfolio": lambda: {"stocks": [{"code": "600000"}], "account": {}},
+                "watch": lambda: {"watch": []}, "core": lambda: {"core": None},
+                "logs": lambda: {"logs": [], "alerts": []}, "operations": lambda: {"operations": []}}
+        with mock.patch.dict(K.SECTIONS, fake, clear=True):
+            for name in fake:
+                code, body = self.req("GET", f"/api/console/{name}")
+                self.assertEqual(code, 200, name)
+                self.assertEqual(json.loads(body), fake[name]())
+            r = urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/console/portfolio", timeout=10)
+            tag = r.headers["ETag"]
+            self.assertEqual(self.req("GET", "/api/console/portfolio", headers={"If-None-Match": tag})[0], 304)
+            fake["portfolio"] = lambda: {"stocks": [], "account": {}}
+            with mock.patch.dict(K.SECTIONS, fake):
+                self.assertEqual(self.req("GET", "/api/console/portfolio", headers={"If-None-Match": tag})[0], 200)
+            self.assertEqual(self.req("GET", "/api/console/nope")[0], 404)
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 |---|---|
 | 启动 / 重启服务 | `fw start`（依次 server → 等健康检查 → worker → 控制台网页服务 fw-web；已在运行则重启；会中断正在运行的 flow） |
 | 关闭服务 | `fw stop`（网页 → worker → server） |
-| 打开控制台 | `fw view [--no-refresh]`（默认先 `fw console` 用本地缓存刷新数据；fw-web 在运行就打开 http://127.0.0.1:8765/web/console.html，否则打开只读的 `web/console.html`） |
+| 打开控制台 | `fw view`（打开 http://127.0.0.1:8765/web/console.html；需要 fw-web 在运行，数据由它的 `/api/console/*` 接口按请求读取） |
 | 改配置 / 触发 flow / 重启 | 控制台「系统配置」「服务运维」页签（需 fw-web 运行），见下文 |
 | 今天跑得怎样 | `fw ctl status` |
 | 当天决策与校验结果 | `fw ctl decisions [--date D]` |
@@ -55,7 +55,8 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 
 systemd 单元 `fw-web`（`main.py web`），地址在 `config/system.json` 的 `web`（默认 `127.0.0.1:8765`，只监听本机）。两个页签：
 
-- **服务运维**（`#service`）：服务状态、今天的运行；手动触发 flow（等同 `fw ctl run`，经 Prefect 部署，带守卫；勾选「强制」才加 `--force`）；重启 Prefect server + worker（不重启网页服务本身）；刷新控制台数据。
+- **数据接口**：`GET /api/console/<portfolio|watch|core|logs|operations>`，每次请求现读本地数据（见 `web/README.md`）。
+- **服务运维**（`#service`）：服务状态、今天的运行；手动触发 flow（等同 `fw ctl run`，经 Prefect 部署，带守卫；勾选「强制」才加 `--force`）；重启 Prefect server + worker（不重启网页服务本身）。
 - **系统配置**（`#settings/<名称>`）：运行配置 `config/{system,llm,notify,guards,holidays}.json`、规则参数 `data/config/{rules_params,risk_policy,policy_signals,core_sleeves}.json`、选股与信号 `signals/{universe,registry}.json`。保存时依次做 JSON 解析 → 按文件校验（守卫规则可加载、休市日为有效日期、两仓 `budget_frac` 之和 ≤ 1、`sleeve_slots` 之和等于 `watch_size`、信号注册表可加载且分析器文件存在等）→ 旧版本备份到 `~/.fate-wheel/backup/config/` → 原子写入，并记入系统日志（logger=config）。打开后文件被别处改过则拒绝保存。密钥类字段显示为 `••••••`，原样保存时保留原值。改动下次运行生效；改 `mode` 后仍需 `fw flows deploy`。
 - 写操作要求请求头 `X-FW-Console: 1` 且 Host 为 localhost / 127.0.0.1，防止其他网页跨站调用。
 

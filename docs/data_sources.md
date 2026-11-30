@@ -97,10 +97,9 @@
 - 腾讯旧日 K 路径 `fqkline` 自 2026-11-06 被 WAF 拦截（返回 501），`kline` 改用新路径 `newfqkline`（依次尝试 ifzq.gtimg.cn、web.ifzq、proxy.finance.qq.com），全部失败或熔断中则回退东财 `push2his.eastmoney.com/api/qt/stock/kline/get`（须带 `end` 参数）。两源前复权算法相同，120 日实测 A股/ETF/港股逐根一致。`evaluate.py` 的日线也走 `kline`。
 - 以上均为非官方公开网页接口，可能随网站改版失效；失效时 `errors` 会报出，需要修脚本。
 
-## 控制台（web/console.html）
+## 控制台（web/console.html，接口见 web/README.md）
 
-- 生成：`fw console`（默认读 `cache/snapshot_latest.json`；加 `fresh=true` 先重跑一次盘中 snapshot）。输出数据文件 `data/derived/console.json` 及同内容的 `data/derived/console.js`（均含持仓隐私、已 gitignore）。前端根目录 `web/console.html` 优先用 `<script src>` 加载 JS；平时经网页服务 fw-web（http://127.0.0.1:8765/web/console.html，只监听本机）访问，fw-web 未运行时也可双击 `file://` 只读打开；仅当 JS 缺失且通过 HTTP 访问时回退 fetch JSON。
-- 收盘 flow 每天自动刷新一次数据；手动刷新用 `fw console`。
+- 数据：经网页服务 fw-web（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/portfolio/`、`cache/snapshot_latest.json`（盘前 / 盘中 flow 写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
 - 页面：持仓总览 / 个股详情（日K、技术位、资金流、公告、资料）/ 自选股 / 长线 & 政策 / 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
 

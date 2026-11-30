@@ -65,9 +65,19 @@ class ServiceTest(unittest.TestCase):
 
     def test_dispatch(self):
         with mock.patch.object(S, "view", return_value=0) as v:
-            S.main(["view", "--no-refresh"])
-            v.assert_called_once_with(refresh=False)
+            S.main(["view"])
+            v.assert_called_once_with()
         self.assertEqual(S.main(["nope"]), 2)
+
+    def test_view_needs_web(self):
+        f = FakeSystemd()
+        with mock.patch.object(S, "_open") as op:
+            self.assertEqual(run(f, S.view), 1)
+            op.assert_not_called()
+        f = FakeSystemd(active=(S.WEB,))
+        with mock.patch.object(S, "_open", return_value=True) as op:
+            self.assertEqual(run(f, S.view), 0)
+            self.assertTrue(op.call_args[0][0].startswith("http://localhost:"))
 
 
 if __name__ == "__main__":
