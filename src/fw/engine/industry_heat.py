@@ -25,6 +25,7 @@
 用法：python3 main.py industry [--refresh] [行业名 ...]   # 打印景气排名（默认前 30 + 指定行业）
 """
 import datetime
+import glob
 import json
 import os
 import sys
@@ -120,8 +121,29 @@ def fetch_period(date, cache_days=1, refresh=False):
     return out
 
 
+BOARDS_CACHE = os.path.join(CACHE, "boards.json")
+
+
+def boards_cached():
+    """板块名 → BK 代码的本地副本（映射基本不变）：先读 boards.json，没有就从最近一份带 bk 的 heat_*.json 里取。"""
+    try:
+        with open(BOARDS_CACHE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    for p in sorted(glob.glob(os.path.join(CACHE, "heat_*.json")), reverse=True):
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = {k: v["bk"] for k, v in (json.load(f).get("industries") or {}).items() if v.get("bk")}
+        except (OSError, ValueError, KeyError):
+            continue
+        if m:
+            return m
+    return {}
+
+
 def fetch_boards():
-    """东财行业板块：名称 → BK 代码（含一/二/三级，按名称匹配二级行业）。"""
+    """东财行业板块：名称 → BK 代码（含一/二/三级，按名称匹配二级行业）。成功时写本地副本 boards.json。"""
     out = {}
     for pn in range(1, 11):
         j = http_json("https://push2.eastmoney.com/api/qt/clist/get", params={
@@ -133,6 +155,11 @@ def fetch_boards():
             out[x["f14"]] = x["f12"]
         if len(d) < 100:
             break
+    if out:
+        tmp = BOARDS_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
+        os.replace(tmp, BOARDS_CACHE)
     return out
 
 
@@ -307,9 +334,10 @@ def build(cfg=None, refresh=False, today=None, errors=None):
     try:
         boards = fetch_boards()
     except DataSourceError as e:
-        errors.append(f"行业板块列表：{e}")
-        boards = {}
-    miss = []
+        boards = boards_cached()
+        errors.append(f"行业板块列表：东财 push2 不可用（{str(e)[:60]}），" +
+                      (f"用本地映射副本（{len(boards)} 个板块）" if boards else "且没有本地映射副本"))
+    miss, mkt_err = [], 0
     for ind, v in rows.items():
         bk = boards.get(ind)
         v["bk"] = bk
@@ -322,15 +350,24 @@ def build(cfg=None, refresh=False, today=None, errors=None):
         try:
             v.update(fetch_board_market(bk))
         except DataSourceError as e:
-            errors.append(f"行业 {ind}({bk}) 行情：{e}")
+            mkt_err += 1
+            if mkt_err <= 3:
+                errors.append(f"行业 {ind}({bk}) 行情：{e}")
             v.update(ret_1y=None, flow20=None)
     if miss:
         errors.append(f"{len(miss)} 个行业没匹配到东财板块（指数涨幅/资金流记缺失）：{'、'.join(miss[:10])}")
+    if mkt_err > 3:
+        errors.append(f"另有 {mkt_err - 3} 个行业指数行情失败（东财 push2his）")
     score(rows, cfg, pol)
     data = {"asof": t.strftime("%Y%m%d"), "periods": _pdict(p),
             "industries": rows}
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+    big = [v for v in rows.values() if not v.get("small")]
+    ok = sum(1 for v in big if v.get("ret_1y") is not None)
+    if big and ok >= 0.8 * len(big):   # 行情大面积缺失的残缺结果不缓存，下次重取
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    else:
+        errors.append(f"行业指数行情只取到 {ok}/{len(big)} 个，本次结果不写缓存")
     data["policy"] = pol   # 政策分按天衰减，不进缓存（读缓存时重算）
     return data
 

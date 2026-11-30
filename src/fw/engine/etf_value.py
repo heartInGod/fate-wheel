@@ -91,12 +91,22 @@ def fetch_meta(codes):
     if not codes:
         return out
     secids = [("1." if c[0] in "569" else "0.") + c for c in codes]
-    j = http_json("https://push2.eastmoney.com/api/qt/ulist.np/get",
-                  params={"fltt": "2", "secids": ",".join(secids), "fields": "f12,f14,f2,f6,f20"}, timeout=20, retries=2)
-    for d in ((j.get("data") or {}).get("diff")) or []:
-        out.setdefault(d["f12"], {"code": d["f12"]}).update(
-            name=d.get("f14"), price=_f(d.get("f2")), amount_wan=round((_f(d.get("f6")) or 0) / 1e4),
-            scale_yi=round((_f(d.get("f20")) or 0) / 1e8, 1))
+    try:
+        j = http_json("https://push2.eastmoney.com/api/qt/ulist.np/get",
+                      params={"fltt": "2", "secids": ",".join(secids), "fields": "f12,f14,f2,f6,f20"}, timeout=20, retries=2)
+        for d in ((j.get("data") or {}).get("diff")) or []:
+            out.setdefault(d["f12"], {"code": d["f12"]}).update(
+                name=d.get("f14"), price=_f(d.get("f2")), amount_wan=round((_f(d.get("f6")) or 0) / 1e4),
+                scale_yi=round((_f(d.get("f20")) or 0) / 1e8, 1))
+    except DataSourceError:
+        # push2 被拦时走腾讯：现价、成交额（万元）、总市值（场内份额 × 现价，作规模）
+        from fw.sources.quotes import realtime_quotes
+        for r in realtime_quotes(codes):
+            if r.get("error") or not r.get("price"):
+                continue
+            out.setdefault(r["code"], {"code": r["code"]}).update(
+                name=r.get("name"), price=r["price"], amount_wan=round(r.get("amount_wan") or 0),
+                scale_yi=None if r.get("total_mv_yi") is None else round(r["total_mv_yi"], 1), source="tencent")
     for c in codes:
         m = out[c]
         try:
