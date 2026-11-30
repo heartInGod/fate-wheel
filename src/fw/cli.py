@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw ctl ...` / `fw flows ...` / `fw step ...`）。
 
-  fw store import                 CSV / thesis.json / signals → fw.db（幂等）
-  fw store reconcile              按成交流水对账持仓，列出差异
-  fw store export-csv [目录]       导出与原格式一致的 CSV 副本（默认 data/backup/csv-<日期>/，不覆盖原 CSV）
-  fw store status                 各表行数、最近一次导入、台账真源
-  fw store backup                 在线备份 fw.db
-  fw store op add 买入|卖出 代码 数量 价格 [--date D] [--time HH:MM] [--note 备注] [--advice ID]
-                                  录入成交（仅 ledger_source=sqlite；影子期请继续改 CSV）
+  fw store status                 各表行数、最近一次文件同步
+  fw store holding list           当前持仓（含 T+1 推导后的可用数量）
+  fw store holding set 代码 [--shares N] [--available N] [--cost P] [--base-date D] [--name 名称] [--market 市场]
+                       [--currency CNY|HKD] [--stance 定位]
+                                  按券商快照新增 / 更新持仓（只改给出的字段；新建必须给 --shares，可用默认等于持仓）
+  fw store holding rm 代码          清仓后移出持仓表（历史保留在 holdings_history）
+  fw store op add 买入|卖出 代码 数量 价格 [--date D] [--time HH:MM] [--note 备注] [--advice ID] [--force]
+                                  录入成交（同 fw record-op）
   fw store account set 总资产 [--cash 现金] [--mv 市值] [--pnl 浮盈亏] [--ratio 仓位] [--date D]
+  fw store reconcile              按成交流水对账持仓，列出差异
+  fw store import                 thesis.json / 旧 signals jsonl → fw.db（幂等；flow 开始时自动执行）
+  fw store export-csv [目录]       导出人可读的 CSV 副本（默认 data/backup/csv-<日期>/；系统不读这些文件）
+  fw store backup                 在线备份 fw.db
 
   fw ctl status [--date D]        今日各 flow 运行状态、下一次触发、worker 是否在线、通知与 LLM 用量
   fw ctl run <flow> [--date D] [--slot HH:MM] [--local] [--no-llm] [--force]
@@ -67,7 +72,7 @@ def _p(obj):
 def cmd_store(a):
     from fw.store import db, ledger
     if a.sub == "import":
-        _p(ledger.import_all(by="cli"))
+        _p(ledger.import_files(by="cli"))
     elif a.sub == "reconcile":
         _p(ledger.reconcile())
     elif a.sub == "export-csv":
@@ -78,21 +83,35 @@ def cmd_store(a):
     elif a.sub == "status":
         with db.session() as conn:
             tabs = [r["name"] for r in db.rows(conn, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-            _p({"db": db.db_path(), "ledger_source": ledger.ledger_source(), "mode": C.system_config().get("mode"),
+            _p({"db": db.db_path(), "mode": C.system_config().get("mode"),
                 "tables": {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabs},
                 "last_import": json.loads(db.get_meta(conn, "ledger.last_import", "null") or "null")})
-    elif a.sub == "op" and a.args[:1] == ["add"]:
-        if ledger.ledger_source() != "sqlite":
-            sys.exit("影子期台账真源是 CSV：请直接改 data/portfolio/operations.csv（flow 每次运行会同步进 fw.db）")
+    elif a.sub == "holding" and a.args[:1] == ["list"]:
+        _p(ledger.holdings_rows())
+    elif a.sub == "holding" and a.args[:1] == ["set"] and len(a.args) >= 2:
+        fields = {"shares": a.shares, "available_base": a.available, "cost": a.cost, "base_date": a.base_date,
+                  "name": a.name, "market_type": a.market, "currency": a.currency, "stance": a.stance}
+        with db.session() as conn:
+            try:
+                _p(ledger.set_holding(conn, a.args[1], by="cli", **fields))
+            except ValueError as e:
+                sys.exit(str(e))
+    elif a.sub == "holding" and a.args[:1] == ["rm"] and len(a.args) >= 2:
+        with db.session() as conn:
+            _p({"removed": ledger.remove_holding(conn, a.args[1], by="cli")})
+    elif a.sub == "op" and a.args[:1] == ["add"] and len(a.args) >= 5:
         _, side, code, qty, price = a.args[:5]
         side = {"买入": "buy", "买": "buy", "buy": "buy", "卖出": "sell", "卖": "sell", "sell": "sell"}[side]
         with db.session() as conn:
-            rid = ledger.add_operation(conn, trade_date=a.date or C.today_str(), trade_time=a.time, side=side, code=code,
-                                       qty=float(qty), price=float(price), note=a.note, advice_id=a.advice, by="cli")
-            _p({"operation_id": rid, "holdings": [h for h in ledger.holdings_rows(conn) if h["code"] == code]})
-    elif a.sub == "account" and a.args[:1] == ["set"]:
-        if ledger.ledger_source() != "sqlite":
-            sys.exit("影子期台账真源是 CSV：请直接改 data/portfolio/account.csv")
+            try:
+                rid = ledger.add_operation(conn, trade_date=a.date or C.today_str(), trade_time=a.time, side=side, code=code,
+                                           qty=float(qty), price=float(price), note=a.note, advice_id=a.advice, by="cli",
+                                           check_available=not a.force)
+            except ValueError as e:
+                sys.exit(str(e))
+            code_n = ledger.norm_code(code)
+            _p({"operation_id": rid, "holdings": [h for h in ledger.holdings_rows(conn) if h["code"] == code_n]})
+    elif a.sub == "account" and a.args[:1] == ["set"] and len(a.args) >= 2:
         with db.session() as conn:
             _p({"id": ledger.add_account_snapshot(conn, as_of_date=a.date or C.today_str(), total_assets=float(a.args[1]),
                                                    cash=a.cash, market_value=a.mv, float_pnl=a.pnl, position_ratio=a.ratio,
@@ -298,9 +317,10 @@ def main(argv=None):
     ap.add_argument("group", nargs="?")
     ap.add_argument("sub", nargs="?")
     ap.add_argument("args", nargs="*")
-    for opt in ("--date", "--slot", "--task", "--time", "--note", "--advice", "--ratio"):
+    for opt in ("--date", "--slot", "--task", "--time", "--note", "--advice", "--ratio",
+                "--base-date", "--name", "--market", "--currency", "--stance"):
         ap.add_argument(opt)
-    for opt in ("--cash", "--mv", "--pnl"):
+    for opt in ("--cash", "--mv", "--pnl", "--shares", "--available", "--cost"):
         ap.add_argument(opt, type=float)
     for opt in ("--local", "--force", "--no-llm", "--paused"):
         ap.add_argument(opt, action="store_true")

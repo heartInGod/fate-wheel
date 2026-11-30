@@ -262,7 +262,7 @@ function overview(){
   let h=`<div class="grid kpis">
     ${kpi('总资产（估算）',yuan(T.total),`<span class="muted">${csvNote}</span>`)}
     ${kpi('持仓市值',yuan(T.mv),`<span class="muted">${stocks.length} 只持仓</span>`)}
-    ${kpi('可用资金',yuan(T.cash),`<span class="muted">来自 account.csv</span>`)}
+    ${kpi('可用资金',yuan(T.cash),`<span class="muted">来自台账账户快照</span>`)}
     ${kpi('仓位',fx(T.ratio,1)+'%',`<div class="bar" style="margin-top:6px"><i style="width:${Math.min(100,T.ratio)}%"></i></div>`)}
     ${kpi('今日盈亏',sign(T.day)+yuan(T.day),`<span class="${cls(T.day)}">${pct(T.day/(T.mv-T.day)*100)}</span>`,cls(T.day))}
     ${kpi('浮动盈亏',sign(T.pnl)+yuan(T.pnl),`<span class="${cls(T.pnl)}">${pct(T.pnl/(T.mv-T.pnl)*100)}</span>`,cls(T.pnl))}
@@ -451,11 +451,11 @@ function opsView(){
   const cols=ops.length?Object.keys(ops[0]):['日期','时间','操作','名称','代码','数量','价格','备注'];
   const opHtml=ops.length?`<div class="tbl-wrap"><table><thead><tr>${cols.map(c=>`<th class="${/数量|价格|金额/.test(c)?'':'l'}">${esc(c)}</th>`).join('')}</tr></thead><tbody>${ops.map(r=>`<tr>${cols.map(c=>{const v=r[c]||'';const buy=/买|加/.test(v),sell=/卖|减|清/.test(v);
       return `<td class="${/数量|价格|金额/.test(c)?'num':'l'} ${c==='操作'?(buy?'up':sell?'down':''):''}">${esc(v)}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`
-    :`<div class="empty"><b>暂无成交记录</b>在 operations.csv 中按「日期,时间,操作,名称,代码,数量,价格,备注」每笔一行记录实际成交（如：2026-10-30,10:15,卖出,旭光电子,600353,500,21.30,减仓），重新生成控制台后显示。</div>`;
+    :`<div class="empty"><b>暂无成交记录</b>成交后运行 <code>fw record-op 卖出 600353 500 21.30 --note 减仓</code> 记录（写入 fw.db），刷新后显示。</div>`;
   const sent=al.filter(a=>nstat(a).startsWith('已发送')).length;
   $('#view').innerHTML=`<div class="grid two section">
     <div class="card"><h3>操作建议与提醒 <span class="hint">从分析日志提取 · 共 ${al.length} 次，通知已发送 ${sent} 次</span></h3>${alHtml}</div>
-    <div class="card"><h3>实际成交记录 <span class="hint">operations.csv · ${ops.length} 笔</span></h3>${opHtml}</div></div>`;
+    <div class="card"><h3>实际成交记录 <span class="hint">fw.db · ${ops.length} 笔</span></h3>${opHtml}</div></div>`;
 }
 
 /* ---------- watchlist ---------- */

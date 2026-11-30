@@ -357,7 +357,7 @@ def zone_of(price, target, cfg):
 
 def breakeven(cost, shares, code, incl_buy=True):
     """保本价：按这个价卖出，扣掉卖出费用（佣金/印花税/过户费）后正好收回持仓成本。
-    incl_buy=True 表示 holdings.csv 的成本价已含买入费用（券商口径）；False 时再补一笔买入费用。"""
+    incl_buy=True 表示持仓的成本价已含买入费用（券商口径）；False 时再补一笔买入费用。"""
     if not cost or not shares or cost <= 0 or shares <= 0:
         return None
     basis = cost * shares + (0 if incl_buy else fees.one_way(cost * shares, code, 1))
@@ -493,7 +493,7 @@ def load_snapshot():
 
 
 def positions_and_account():
-    """持仓市值优先用最近的快照（已含港币折算），没有就用 holdings.csv × 最新价。"""
+    """持仓市值优先用最近的快照（已含港币折算），没有就用持仓表 × 最新价。"""
     from fw.sources import holdings as H
     snap = load_snapshot()
     acc = snap.get("account") or H.account()
@@ -513,12 +513,8 @@ def positions_and_account():
 
 
 def watch_codes():
-    import csv
-    try:
-        with open(data_path("watchlist.csv"), encoding="utf-8-sig") as f:
-            return [(r.get("代码") or "").strip() for r in csv.DictReader(f) if (r.get("代码") or "").strip()]
-    except OSError:
-        return []
+    from fw.store import ledger
+    return [w["code"] for w in ledger.watchlist_rows()]
 
 
 def is_stock(code, p=None):

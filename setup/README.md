@@ -8,7 +8,7 @@
 | 字段 | 取值 | 说明 |
 |---|---|---|
 | `mode` | `live`（当前）/ `shadow` | live：发通知、写 `data/report/`、调用 `fw thesis` 应用前提/定位更新、收盘跑 evaluate/calibrate/console、周报跑 core review。shadow：业务日志写 `data/shadow/`、通知只记库、不写任何线上文件（用于改造后的并行验证） |
-| `ledger_source` | `csv`（当前）/ `sqlite` | csv：台账以 `data/portfolio/*.csv` 为真源，每次 flow 开始自动同步进 `data/fw.db`。sqlite：改用 `fw store op add` / `account set` 录入，CSV 由 `fw store export-csv` 生成只读副本（`fw.sources.holdings` 已带钩子） |
+| `db_path` | `data/fw.db` | SQLite 主库：持仓、账户、成交、自选股的**唯一真源**（不再有 CSV 台账），另含决策、建议、运行记录等系统数据。迁移到新机器只需拷贝这个文件（建议先 `fw store backup` 取一致快照） |
 
 改 `mode` 后运行 `fw flows deploy`（部署 tags 随之变化）。
 
@@ -45,7 +45,7 @@ env 文件每次 flow 运行时重新读取，改完不用重启服务。每日 
 | 手动触发 | `fw ctl run premarket [--date D] [--force] [--no-llm] [--local]`（`--local` 不经 worker） |
 | 暂停 / 恢复定时 | `fw ctl pause intraday` / `fw ctl resume intraday` |
 | 单步排障 | `fw step overnight\|archives\|main\|compute\|gate\|context\|research\|decide\|intraday\|review --date D` |
-| 台账 | `fw store status\|import\|reconcile\|export-csv\|backup`；记成交 `fw record-op 买入 600353 500 19.80` |
+| 台账（fw.db） | 记成交 `fw record-op 买入 600353 500 19.80 [--note 理由] [--force]`；持仓快照 `fw store holding set 600353 --shares 3000 --available 1500 --cost 19.8 --base-date 2026-11-30`（新建另加 `--name` `--market`）、清仓 `fw store holding rm 600353`、查看 `fw store holding list`；账户 `fw store account set 总资产 --cash 现金 --mv 市值`；`fw store status\|reconcile\|backup`；人看的 CSV 副本 `fw store export-csv` |
 | 持仓前提 | `fw thesis list\|check\|propose\|contract ...` |
 | 系统日志 | `fw logs tail 50`；服务日志 `journalctl -u fw-prefect-worker -n 100`、`journalctl -u fw-web -n 50` |
 | 清理中断的运行 | `fw ctl reap`（worker 启动前自动执行，一般不用手动） |

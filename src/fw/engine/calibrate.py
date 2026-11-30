@@ -10,7 +10,7 @@
                                        # 给大模型自行补充的信号算 EV（扣手续费）与建议数量
 
 做法（详见 auto_params.py 文件头）：
-  * 标的：holdings.csv 里的 A 股/ETF + watchlist.csv（港股没有历史分钟 K，不回测，借用 A 股个股统计）
+  * 标的：持仓里的 A 股/ETF + 自选股（fw.db）（港股没有历史分钟 K，不回测，借用 A 股个股统计）
   * 数据：新浪 5 分钟 K（约 41 个交易日，增量合并到 cache/calib/m5/）、腾讯不复权日 K、沪深300 日 K
   * 回放：每个交易日 09:40~14:50 每 10 分钟一个时点，只用截至该时点的 5 分钟 K 拼出与实盘相同字段的快照，
     直接调用 signals_engine.evaluate_position / evaluate_watch；同时点同方向取优先级最高，
@@ -42,7 +42,6 @@ from fw.sources import quotes
 from fw.sources._http import http_get
 
 from fw.common import ROOT
-from fw.util.datamul import data_path
 CACHE = os.path.join(ROOT, "cache", "calib")
 M5_DIR = os.path.join(CACHE, "m5")
 REPORT_DIR = os.path.join(ROOT, "data", "report", "calib")
@@ -94,17 +93,12 @@ def elapsed(hhmm):
 
 # ----------------------------------------------------------------- 数据
 def universe():
-    import csv
+    from fw.store import ledger
     codes = []
-    for fn, col in (("holdings.csv", "代码"), ("watchlist.csv", "代码")):
-        try:
-            with open(data_path(fn), encoding="utf-8-sig") as f:
-                for r in csv.DictReader(f):
-                    c = (r.get(col) or "").strip()
-                    if re.fullmatch(r"\d{6}", c) and c not in codes:
-                        codes.append(c)
-        except OSError:
-            pass
+    for c in [h["code"] for h in ledger.holdings_rows(derive=False)] + [w["code"] for w in ledger.watchlist_rows()]:
+        c = str(c or "").strip()
+        if re.fullmatch(r"\d{6}", c) and c not in codes:
+            codes.append(c)
     return codes
 
 

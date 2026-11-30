@@ -218,8 +218,8 @@ def collect_main(trade_date, job_run_id=None) -> dict:
     acc_err = [] if acc else [{"item": "account", "error": "台账没有账户快照"}]
     pack.write_json("account.json", "account", _jsonable({"account": {k: acc.get(k) for k in (
         "updated", "total_assets", "market_value", "cash_available", "float_pnl", "position_ratio")},
-        "ledger_source": ledger.ledger_source(), "age_days": age}),
-        name="account", as_of=acc.get("updated"), sources=[ledger.ledger_source()], errors=acc_err,
+        "age_days": age}),
+        name="account", as_of=acc.get("updated"), sources=["fw.db"], errors=acc_err,
         status="failed" if not acc.get("total_assets") else None)
 
     hs, watch = _holdings_and_watch()

@@ -8,7 +8,7 @@
 
 数据：
   信号   data/report/signals/yyyyMMdd.jsonl（规则候选 + 大模型判断 + 发送状态）
-  成交   operations.csv（张小凡的实际操作，用来算执行偏差、识别自主操作）
+  成交   fw.db operations（张小凡的实际操作，用来算执行偏差、识别自主操作）
   行情   当天分钟价（腾讯 minute/query）；历史日 A 股用 5 分钟 K；港股历史日只有日 K（标注「近似」）
          T+N 用日 K 收盘价；基准：A股/ETF → 沪深300，港股 → 恒生指数
 
@@ -29,7 +29,6 @@
   尾盘信号     14:50 之后的信号不按收盘评，等 T+1
   verdict      ✅ 对 / ❌ 错 / ➖ 持平（|edge| < 0.3%）/ ⏳ 待定；主口径：T+1 有了用 T+1，否则用收盘（暂评）
 """
-import csv
 import datetime
 import glob
 import json
@@ -41,9 +40,7 @@ from fw.sources import quotes
 from fw.sources._http import http_json, DataSourceError, normalize
 
 from fw.common import ROOT
-from fw.util.datamul import data_path
 EVAL_DIR = os.path.join(ROOT, "data", "report", "eval")
-OPS_CSV = data_path("operations.csv")
 HOSTS = ("https://ifzq.gtimg.cn", "https://web.ifzq.gtimg.cn", "https://proxy.finance.qq.com/ifzqgtimg")
 BENCH = {"A": "sh000300", "HK": "hkHSI"}
 BENCH_NAME = {"sh000300": "沪深300", "hkHSI": "恒生指数"}
@@ -312,20 +309,13 @@ def evaluate_signal(sig, day, tdays, params):
 
 
 def load_ops(day):
-    if not os.path.exists(OPS_CSV):
-        return []
+    """当天成交（fw.db operations），day 为 YYYYMMDD。"""
+    from fw.store import ledger
     d = f"{day[:4]}-{day[4:6]}-{day[6:]}"
-    out = []
-    with open(OPS_CSV, encoding="utf-8-sig") as f:
-        for r in csv.DictReader(f):
-            if r.get("日期") == d:
-                code = (r.get("代码") or "").upper().replace(".HK", "")
-                if code.isdigit() and len(code) <= 5:
-                    code = code.zfill(5)
-                out.append({"time": r.get("时间", ""), "op": r.get("操作", ""), "name": r.get("名称", ""),
-                            "code": code, "qty": float(r.get("数量") or 0), "price": float(r.get("价格") or 0),
-                            "side": 1 if "买" in r.get("操作", "") else -1, "note": r.get("备注", "")})
-    return out
+    return [{"time": r["trade_time"] or "", "op": r["op_text"] or ("买入" if r["side"] == "buy" else "卖出"),
+             "name": r["name"] or "", "code": r["code"], "qty": float(r["qty"] or 0), "price": float(r["price"] or 0),
+             "side": 1 if r["side"] == "buy" else -1, "note": r["note"] or ""}
+            for r in ledger.operations_rows(trade_date=d)]
 
 
 def _zone_pos(op, lo, hi):
@@ -465,7 +455,7 @@ def write_day_report(day, sigs, ops):
                  "异动信号只记录涨跌（到收盘列为原始涨跌），不评对错。")
     lines.append("")
     if ops:
-        lines.append("## 实际操作对照（operations.csv）")
+        lines.append("## 实际操作对照（成交记录）")
         lines.append("| 时间 | 操作 | 标的 | 成交价 | 对应信号 | 相对信号价 | 在区间内 | 到收盘 | T+1 |")
         lines.append("|---|---|---|---|---|---|---|---|---|")
         for o in ops:

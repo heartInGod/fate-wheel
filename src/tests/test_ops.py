@@ -3,9 +3,7 @@ import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))  # src/
 """可用数量推导的单元测试：python3 test_ops.py"""
 import datetime
-import os
 import sys
-import tempfile
 
 
 from fw.sources import ops
@@ -24,7 +22,7 @@ def check(name, got, want):
 
 def run(rows, ops_rows, days, today):
     """ops_rows: [(date_str, side, qty)]"""
-    o = [ops.load_operations.__wrapped__()] if False else []
+    o = []
     for date_s, side, qty in ops_rows:
         o.append({"code": "600353", "date": D(*date_s), "side": side, "qty": qty})
     res = ops.derive_available(rows, o, days, today=today)
@@ -85,26 +83,7 @@ res = ops.derive_available(rows_nobase, [], days, today=D(2026, 10, 30))
 check("无基准日时可用量不变", res[0]["available"], 1500)
 check("标记 available_derived=False", res[0]["available_derived"], False)
 
-print("\n== 9. operations.csv 解析 ==")
-with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8-sig") as f:
-    f.write("日期,时间,操作,名称,代码,数量,价格,备注\n")
-    f.write("2026-10-30,10:05,买入,旭光电子,600353,500,19.80,加仓\n")
-    f.write("2026-10-30,10:06,卖出,太极实业,sh600667,200,13.50,做T\n")
-    f.write("2026-10-30,10:07,卖出,旭光电子,600353,100,19.90,减仓\n")
-    f.write("2026-10-30,10:08,买入,MINIMAX,00100,10,160.0,港股\n")
-    tmp = f.name
-parsed = ops.load_operations(tmp)
-os.unlink(tmp)
-by_code = {}
-for o in parsed:
-    by_code.setdefault(o["code"], []).append(o)
-check("解析出 4 条操作", len(parsed), 4)
-check("600353 买入 500", by_code["600353"][0]["qty"], 500)
-check("600353 卖出识别为 sell", by_code["600353"][1]["side"], "sell")
-check("sh600667 规范为 600667", "600667" in by_code, True)
-check("港股 00100 规范为 00100", "00100" in by_code, True)
-
-print("\n== 10. 同一标的买入+卖出混合 ==")
+print("\n== 9. 同一标的买入+卖出混合 ==")
 days4 = [D(2026, 10, 29), D(2026, 10, 30)]
 rows = [{"code": "600353", "market": "sh", "type": "A股", "shares": 3000, "available": 1500,
          "base_date": D(2026, 10, 29)}]
@@ -113,7 +92,7 @@ r = run(rows, [((2026, 10, 29), "buy", 1500), ((2026, 10, 30), "buy", 200),
 # 基准日 available=1500；10-30 解冻 1500 → 3000；当日买入 200 冻结 → 2800；卖出 300 → 2500
 check("买入卖出混合后可用：3000-300=2700", r["available"], 2700)
 
-print("\n== 11. 基准日就是今天 → 不推进 ==")
+print("\n== 10. 基准日就是今天 → 不推进 ==")
 r = run(rows, [], days, D(2026, 10, 29))["600353"]
 check("基准日当天可用量不变", r["available"], 1500)
 

@@ -5,13 +5,12 @@
   watch       自选股（快照行情 / 技术位 / 近 30 天公告 / 近 10 天自选信号）
   core        股市追踪的分区 / 目标价 / 建议、行业景气与政策：data/derived/core_auto.json + 最新一期政策信号报告
   logs        分析日志 data/report/yyyyMMdd.md（按时点分段）+ 提醒
-  operations  成交记录 data/portfolio/operations.csv
+  operations  成交记录（fw.db operations 表）
 
-数据来源：data/portfolio/（台账、thesis.json）、cache/snapshot_latest.json（盘中 / 盘前 flow 写入）、cache/kline/、
+数据来源：data/fw.db（持仓、账户、成交、自选股）、data/portfolio/thesis.json、cache/snapshot_latest.json（盘中 / 盘前 flow 写入）、cache/kline/、
 cache/watch_tech.json、cache/commodity.json、profiles/、data/announcements/、data/report/、data/derived/。
 页面打开后行情和日 K 由浏览器再从腾讯实时拉取。
 """
-import csv
 import datetime
 import glob
 import json
@@ -26,8 +25,6 @@ from fw.sources._http import normalize
 from fw.sources.holdings import ROOT, account, holdings
 from fw.util.datamul import data_path, data_dir
 from fw.sources.snapshot import CACHE_DIR
-
-OPERATIONS_CSV = data_path("operations.csv")
 
 
 def _read(path):
@@ -47,11 +44,15 @@ def load_snapshot():
 
 
 def load_operations():
-    if not os.path.exists(OPERATIONS_CSV):
-        return []
-    with open(OPERATIONS_CSV, encoding="utf-8-sig", newline="") as f:
-        rows = [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
-    return sorted(rows, key=lambda r: (r.get("日期", ""), r.get("时间", "")), reverse=True)
+    """成交记录（fw.db operations），新的在前；键沿用页面表头（日期,时间,操作,名称,代码,数量,价格,备注）。"""
+    from fw.store import ledger
+
+    def g(v):
+        return "" if v is None else (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
+    rows = [{"日期": r["trade_date"], "时间": r["trade_time"] or "", "操作": r["op_text"] or ("买入" if r["side"] == "buy" else "卖出"),
+             "名称": r["name"] or "", "代码": r["code_raw"] or r["code"], "数量": g(r["qty"]), "价格": g(r["price"]),
+             "备注": r["note"] or ""} for r in ledger.operations_rows()]
+    return rows[::-1]
 
 
 _SEC = re.compile(r"^## +(\d{1,2}:\d{2})\s*(.*)$")

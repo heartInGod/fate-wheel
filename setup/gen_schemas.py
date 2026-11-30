@@ -99,7 +99,7 @@ S("account", "账户快照（来自台账，标注确认日期）", {
     "properties": {"account": {"type": "object", "properties": {"updated": STR, "total_assets": NUM, "market_value": NUM,
                                                                "cash_available": NUM, "float_pnl": NUM,
                                                                "position_ratio": STR}},
-                   "ledger_source": STR, "age_days": {"type": ["integer", "null"]}}})
+                   "age_days": {"type": ["integer", "null"]}}})
 
 S("breadth", "大盘资金面：宽度、涨跌停、成交额及分位、主力资金、两融余额、外盘（market_flow.collect）", {
     "type": "object", "properties": {"breadth": OBJN, "turnover": OBJN, "main_flow": OBJN, "margin": OBJN,

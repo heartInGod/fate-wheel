@@ -1,11 +1,11 @@
-"""台账：CSV / thesis.json / signals jsonl → SQLite 导入、对账、导出，以及统一读取入口。
+"""台账：fw.db 是持仓、账户、成交、自选股的唯一真源；本模块是统一读写入口。
 
-影子期（system.json ledger_source=csv）：人工继续维护 CSV 与 thesis.json，
-  import_all() 每次 flow 开始时把它们同步进 fw.db（幂等：台账表整表替换，流水按内容去重）。
-切换后（ledger_source=sqlite）：fw.db 是唯一真源，CSV 只由 export_csv() 生成只读副本。
-
-读取统一走 holdings_rows() / account_row() / watch_rows()，返回与 datasources.holdings
-相同的结构（中文列名已转英文键），上层不用关心真源在哪。
+读取：holdings_rows() / account_row() / operations_rows() / watchlist_rows()，返回上层沿用的结构（英文键）。
+写入：add_operation()（fw record-op / fw store op add）、add_account_snapshot()（fw store account set）、
+     set_holding() / remove_holding()（fw store holding ...，按券商快照维护）、set_stance()（fw thesis apply/revert）、
+     replace_watchlist()（周度选股）。持仓每次变化都写 holdings_history。
+文件同步：thesis.json（fw thesis 维护）与旧 signals jsonl 仍是文件，import_files() 每次 flow 开始时同步进库。
+导出：export_csv() 生成人可读的只读 CSV 副本（备份 / 查看用，系统不再读 CSV）。
 """
 from __future__ import annotations
 
@@ -19,10 +19,6 @@ from fw.store import db
 
 from fw.util.datamul import data_path
 
-HOLDINGS_CSV = data_path("holdings.csv")
-ACCOUNT_CSV = data_path("account.csv")
-OPERATIONS_CSV = data_path("operations.csv")
-WATCHLIST_CSV = data_path("watchlist.csv")
 THESIS_JSON = data_path("thesis.json")
 SIGNALS_DIR = os.path.join(C.ROOT, "data", "report", "signals")
 
@@ -34,13 +30,6 @@ WATCH_COLS = ["代码", "名称", "行业", "加入日期", "来源", "关注要
 
 # ---------------------------------------------------------------- 基础
 
-def _read_csv(path):
-    if not os.path.exists(path):
-        return []
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return [r for r in csv.DictReader(f)]
-
-
 def _norm(code_raw):
     from fw.sources._http import normalize
     try:
@@ -48,6 +37,10 @@ def _norm(code_raw):
         return n["code"], n["market"]
     except Exception:  # noqa: BLE001
         return str(code_raw).strip(), None
+
+
+def norm_code(code_raw) -> str:
+    return _norm(code_raw)[0]
 
 
 def _kind(market_type, code, market):
@@ -70,113 +63,27 @@ def _lot(code, kind):
     return 200 if str(code).startswith("688") else 100
 
 
-def ledger_source() -> str:
-    return C.system_config().get("ledger_source", "csv")
+def _own(conn):
+    """(conn, own)：未传连接时新开一个，调用方负责在 own=True 时关闭。"""
+    return (conn, False) if conn is not None else (db.connect(), True)
 
 
-# ---------------------------------------------------------------- 导入
-
-def import_holdings(conn, by="import"):
-    rows = _read_csv(HOLDINGS_CSV)
-    now = C.iso()
-    old = {r["code"]: r for r in db.rows(conn, "SELECT * FROM holdings")}
-    conn.execute("DELETE FROM holdings")
-    n = 0
-    for i, r in enumerate(rows):
-        raw = (r.get("代码") or "").strip()
-        if not raw:
-            continue
-        code, market = _norm(raw)
-        mt = r.get("市场")
-        kind = _kind(mt, code, market)
-        conn.execute(
-            "INSERT INTO securities(code, name, market, kind, market_type, currency, lot, t_plus, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market, "
-            "kind=excluded.kind, market_type=excluded.market_type, currency=excluded.currency, lot=excluded.lot, "
-            "t_plus=excluded.t_plus, updated_at=excluded.updated_at",
-            (code, r.get("名称"), market, kind, mt, r.get("币种") or "CNY", _lot(code, kind), _t_plus(mt, code), now))
-        rec = dict(code=code, code_raw=raw, name=r.get("名称"), market_type=mt,
-                   shares=C.to_float(r.get("持仓数量")) or 0, available_base=C.to_float(r.get("可用数量")) or 0,
-                   base_date=C.norm_date(r["可用基准日"]) if (r.get("可用基准日") or "").strip() else None,
-                   cost=C.to_float(r.get("成本价")), currency=r.get("币种") or "CNY", stance=r.get("当前定位"),
-                   position=i, updated_at=now, updated_by=by)
-        conn.execute(f"INSERT INTO holdings({','.join(rec)}) VALUES ({','.join('?' * len(rec))})", tuple(rec.values()))
-        prev = old.get(code)
-        changed = not prev or any(str(prev.get(k)) != str(rec[k]) for k in
-                                  ("shares", "available_base", "base_date", "cost", "stance"))
-        if changed:
-            conn.execute("INSERT INTO holdings_history(code, snapshot_json, changed_at, changed_by, reason) VALUES (?,?,?,?,?)",
-                         (code, C.dumps(rec, None), now, by, "csv_sync" if prev else "csv_import"))
-        n += 1
-    for code in set(old) - {(_norm(r.get("代码"))[0]) for r in rows if (r.get("代码") or "").strip()}:
-        conn.execute("INSERT INTO holdings_history(code, snapshot_json, changed_at, changed_by, reason) VALUES (?,?,?,?,?)",
-                     (code, None, now, by, "removed"))
-    return n
+def _upsert_security(conn, code, market, name, market_type, currency, now):
+    kind = _kind(market_type, code, market)
+    conn.execute(
+        "INSERT INTO securities(code, name, market, kind, market_type, currency, lot, t_plus, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name, market=excluded.market, "
+        "kind=excluded.kind, market_type=excluded.market_type, currency=excluded.currency, lot=excluded.lot, "
+        "t_plus=excluded.t_plus, updated_at=excluded.updated_at",
+        (code, name, market, kind, market_type, currency or "CNY", _lot(code, kind), _t_plus(market_type, code), now))
 
 
-def import_account(conn, by="import"):
-    rows = _read_csv(ACCOUNT_CSV)
-    conn.execute("DELETE FROM account_snapshots WHERE source='csv'")
-    n = 0
-    for r in rows:
-        d = (r.get("更新日期") or "").strip()
-        if not d:
-            continue
-        conn.execute("INSERT INTO account_snapshots(as_of_date, total_assets, market_value, cash, float_pnl, position_ratio, "
-                     "source, confirmed, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                     (C.norm_date(d), C.to_float(r.get("总资产")), C.to_float(r.get("总市值")), C.to_float(r.get("可用资金")),
-                      C.to_float(r.get("浮动盈亏")), r.get("仓位"), "csv", 1, C.iso(), by))
-        n += 1
-    return n
+def _history(conn, code, rec, by, reason):
+    conn.execute("INSERT INTO holdings_history(code, snapshot_json, changed_at, changed_by, reason) VALUES (?,?,?,?,?)",
+                 (code, C.dumps(rec, None) if rec is not None else None, C.iso(), by, reason))
 
 
-def _op_key(o):
-    return (o["trade_date"], o.get("trade_time") or "", o["side"], o["code"], float(o["qty"]),
-            round(float(o.get("price") or 0), 4), o.get("note") or "")
-
-
-def import_operations(conn, by="import"):
-    """按内容做多重集合同步：CSV 里某内容出现 k 次、库里已有 m 次，则补插 k-m 行（同价同量成交两次也能保留）。
-    库里有而 CSV 已没有的行（人工更正过的旧行）不删，作为 stale 返回，由对账报告列出。"""
-    from collections import Counter
-    from fw.sources import ops as O
-    have = Counter(_op_key(o) for o in db.rows(conn, "SELECT * FROM operations WHERE source='csv'"))
-    want, added = Counter(), 0
-    for r in _read_csv(OPERATIONS_CSV):
-        code = O._norm_code(r.get("代码"))
-        d = O._parse_date(r.get("日期"))
-        qty = C.to_float(r.get("数量")) or 0
-        if not code or not d or qty <= 0:
-            continue
-        o = dict(trade_date=d.isoformat(), trade_time=(r.get("时间") or "").strip() or None,
-                 side="buy" if O._is_buy(r.get("操作")) else "sell", op_text=(r.get("操作") or "").strip(),
-                 code=code, code_raw=(r.get("代码") or "").strip(), name=(r.get("名称") or "").strip(),
-                 qty=qty, price=C.to_float(r.get("价格")), note=(r.get("备注") or "").strip() or None)
-        k = _op_key(o)
-        want[k] += 1
-        if want[k] <= have[k]:
-            continue
-        o.update(source="csv", created_at=C.iso(), created_by=by)
-        conn.execute(f"INSERT INTO operations({','.join(o)}) VALUES ({','.join('?' * len(o))})", tuple(o.values()))
-        added += 1
-    stale = [o for o in db.rows(conn, "SELECT * FROM operations WHERE source='csv'") if _op_key(o) not in want]
-    return added, stale
-
-
-def import_watchlist(conn, by="import"):
-    conn.execute("DELETE FROM watchlist")
-    n = 0
-    for i, r in enumerate(_read_csv(WATCHLIST_CSV)):
-        raw = (r.get("代码") or "").strip()
-        if not raw:
-            continue
-        code, _m = _norm(raw)
-        conn.execute("INSERT OR REPLACE INTO watchlist(code, code_raw, name, industry, added_date, source, focus, active, position) "
-                     "VALUES (?,?,?,?,?,?,?,1,?)",
-                     (code, raw, r.get("名称"), r.get("行业"), r.get("加入日期"), r.get("来源"), r.get("关注要点"), i))
-        n += 1
-    return n
-
+# ---------------------------------------------------------------- 文件同步（thesis.json、旧 signals jsonl）
 
 def import_thesis(conn, by="import"):
     data = C.load_json(THESIS_JSON, {"items": {}})
@@ -246,17 +153,11 @@ def import_signals(conn, days: int | None = None):
     return added
 
 
-def import_all(conn=None, by="import", signal_days: int | None = None) -> dict:
-    own = conn is None
-    conn = conn or db.connect()
+def import_files(conn=None, by="import", signal_days: int | None = None) -> dict:
+    conn, own = _own(conn)
     try:
         with conn:
-            res = {"holdings": import_holdings(conn, by), "account": import_account(conn, by),
-                   "watchlist": import_watchlist(conn, by), "premises": import_thesis(conn, by)}
-            added, stale = import_operations(conn, by)
-            res["operations_added"] = added
-            res["operations_not_in_csv"] = len(stale)
-            res["signal_events_added"] = import_signals(conn, signal_days)
+            res = {"premises": import_thesis(conn, by), "signal_events_added": import_signals(conn, signal_days)}
             db.set_meta(conn, "ledger.last_import", {"at": C.iso(), "by": by, **res})
         return res
     finally:
@@ -264,22 +165,15 @@ def import_all(conn=None, by="import", signal_days: int | None = None) -> dict:
             conn.close()
 
 
-# ---------------------------------------------------------------- 读取（与 datasources.holdings 同结构）
+# ---------------------------------------------------------------- 读取
 
 def holdings_rows(conn=None, derive=True, today=None) -> list[dict]:
-    if ledger_source() != "sqlite":
-        import os as _os
-        from fw.sources.holdings import holdings
-        _os.environ["FW_LEDGER_FORCE_CSV"] = "1"   # 防止 datasources.holdings 的钩子反过来调用本函数
-        try:
-            return holdings(derive=derive)
-        finally:
-            _os.environ.pop("FW_LEDGER_FORCE_CSV", None)
-    own = conn is None
-    conn = conn or db.connect()
+    """[{code, market, name, type, shares, available, cost, currency, stance, base_date}]；
+    derive=True 时按 T+1 规则把基准日的可用数量推进到今天（见 fw.sources.ops）。"""
+    conn, own = _own(conn)
     try:
         rows = []
-        for r in db.rows(conn, "SELECT * FROM holdings ORDER BY position"):
+        for r in db.rows(conn, "SELECT * FROM holdings ORDER BY position, code"):
             rows.append({"code": r["code"], "market": _norm(r["code_raw"] or r["code"])[1], "name": r["name"],
                          "type": r["market_type"], "shares": r["shares"], "available": r["available_base"],
                          "cost": r["cost"], "currency": r["currency"], "stance": r["stance"],
@@ -300,18 +194,7 @@ def holdings_rows(conn=None, derive=True, today=None) -> list[dict]:
 
 
 def account_row(conn=None) -> dict:
-    if ledger_source() != "sqlite":
-        from fw.sources.holdings import ACCOUNT_CSV, _read_csv
-        from fw.sources._http import to_float
-        rows = _read_csv(ACCOUNT_CSV)
-        if not rows:
-            return {}
-        r = rows[-1]
-        return {"updated": r.get("更新日期"), "total_assets": to_float(r.get("总资产")), "market_value": to_float(r.get("总市值")),
-                "cash_available": to_float(r.get("可用资金")), "float_pnl": to_float(r.get("浮动盈亏")),
-                "position_ratio": r.get("仓位")}
-    own = conn is None
-    conn = conn or db.connect()
+    conn, own = _own(conn)
     try:
         r = db.one(conn, "SELECT * FROM account_snapshots ORDER BY as_of_date DESC, id DESC LIMIT 1")
         if not r:
@@ -319,6 +202,30 @@ def account_row(conn=None) -> dict:
         return {"updated": r["as_of_date"], "total_assets": r["total_assets"], "market_value": r["market_value"],
                 "cash_available": r["cash"], "float_pnl": r["float_pnl"], "position_ratio": r["position_ratio"],
                 "confirmed": bool(r["confirmed"]), "source": r["source"]}
+    finally:
+        if own:
+            conn.close()
+
+
+def operations_rows(conn=None, trade_date: str | None = None) -> list[dict]:
+    """成交流水（按日期、录入顺序升序）；trade_date 为 YYYY-MM-DD 时只取当天。"""
+    conn, own = _own(conn)
+    try:
+        if trade_date:
+            return db.rows(conn, "SELECT * FROM operations WHERE trade_date=? ORDER BY trade_time, id", (C.norm_date(trade_date),))
+        return db.rows(conn, "SELECT * FROM operations ORDER BY trade_date, trade_time, id")
+    finally:
+        if own:
+            conn.close()
+
+
+def watchlist_rows(conn=None) -> list[dict]:
+    """当前自选股（active=1）→ [{code, name, industry, added, source, focus}]。"""
+    conn, own = _own(conn)
+    try:
+        return [{"code": r["code"], "name": r["name"] or "", "industry": r["industry"] or "", "added": r["added_date"] or "",
+                 "source": r["source"] or "", "focus": r["focus"] or ""}
+                for r in db.rows(conn, "SELECT * FROM watchlist WHERE active=1 ORDER BY position, code")]
     finally:
         if own:
             conn.close()
@@ -332,8 +239,7 @@ def reconcile(conn=None, tol=1e-6) -> dict:
     holdings 的 shares 是「基准日」快照，所以只能对账：基准日之后的成交是否会让数量变负、
     以及最近两次 holdings 快照之间的数量变化是否能被期间成交解释。差异列出给人确认，不自动修。
     """
-    own = conn is None
-    conn = conn or db.connect()
+    conn, own = _own(conn)
     try:
         issues, checked = [], 0
         hold = {r["code"]: r for r in db.rows(conn, "SELECT * FROM holdings")}
@@ -359,9 +265,6 @@ def reconcile(conn=None, tol=1e-6) -> dict:
                         issues.append({"code": code, "name": h["name"], "kind": "snapshot_mismatch",
                                        "detail": f"{old['base_date']} 持仓 {old['shares']:g} + 期间成交 → {exp:g}，"
                                                  f"但 {new['base_date']} 快照为 {new['shares']:g}"})
-        for o in ops:
-            if o["side"] == "sell" and o["code"] not in hold:
-                pass  # 已清仓标的的卖出属于正常情况
         acc = db.one(conn, "SELECT * FROM account_snapshots ORDER BY as_of_date DESC, id DESC LIMIT 1")
         if acc and acc["as_of_date"]:
             age = (dt.date.today() - dt.date.fromisoformat(acc["as_of_date"])).days
@@ -374,11 +277,10 @@ def reconcile(conn=None, tol=1e-6) -> dict:
             conn.close()
 
 
-# ---------------------------------------------------------------- 导出（只读副本，不覆盖原 CSV）
+# ---------------------------------------------------------------- 导出（只读副本）
 
 def export_csv(out_dir: str, conn=None) -> list[str]:
-    own = conn is None
-    conn = conn or db.connect()
+    conn, own = _own(conn)
     os.makedirs(out_dir, exist_ok=True)
     written = []
 
@@ -401,25 +303,26 @@ def export_csv(out_dir: str, conn=None) -> list[str]:
         w("holdings.csv", HOLDINGS_COLS, [[r["name"], r["code_raw"] or r["code"], r["market_type"], g(r["shares"]),
                                            g(r["available_base"]), g(r["cost"]), r["currency"], r["stance"] or "",
                                            r["base_date"] or ""]
-                                          for r in db.rows(conn, "SELECT * FROM holdings ORDER BY position")])
+                                          for r in db.rows(conn, "SELECT * FROM holdings ORDER BY position, code")])
         w("account.csv", ACCOUNT_COLS, [[r["as_of_date"], g(r["total_assets"]), g(r["market_value"]), g(r["cash"]),
                                          g(r["float_pnl"]), r["position_ratio"] or ""]
                                         for r in db.rows(conn, "SELECT * FROM account_snapshots ORDER BY as_of_date, id")])
         w("operations.csv", OPERATIONS_COLS, [[r["trade_date"], r["trade_time"] or "", r["op_text"] or ("买入" if r["side"] == "buy" else "卖出"),
                                                r["name"] or "", r["code_raw"] or r["code"], g(r["qty"]), g(r["price"]), r["note"] or ""]
-                                              for r in db.rows(conn, "SELECT * FROM operations ORDER BY trade_date, id")])
+                                              for r in db.rows(conn, "SELECT * FROM operations ORDER BY trade_date, trade_time, id")])
         w("watchlist.csv", WATCH_COLS, [[r["code_raw"] or r["code"], r["name"], r["industry"], r["added_date"], r["source"], r["focus"]]
-                                        for r in db.rows(conn, "SELECT * FROM watchlist WHERE active=1 ORDER BY position")])
+                                        for r in db.rows(conn, "SELECT * FROM watchlist WHERE active=1 ORDER BY position, code")])
         return written
     finally:
         if own:
             conn.close()
 
 
-# ---------------------------------------------------------------- 人工写入（fw-web / 命令行；切换后使用）
+# ---------------------------------------------------------------- 写入
 
 def add_operation(conn, *, trade_date, side, code, qty, price, trade_time=None, name=None, note=None,
-                  advice_id=None, by="manual") -> int:
+                  advice_id=None, by="manual", check_available=True) -> int:
+    """录入一笔成交。check_available=False 用于补录已发生的真实成交（持仓快照尚未更新时不拦截）。"""
     if side not in ("buy", "sell"):
         raise ValueError("side 必须是 buy/sell")
     if not qty or float(qty) <= 0:
@@ -428,13 +331,12 @@ def add_operation(conn, *, trade_date, side, code, qty, price, trade_time=None, 
         raise ValueError("价格必须为正")
     code_n, _m = _norm(code)
     sec = db.one(conn, "SELECT * FROM securities WHERE code=?", (code_n,))
-    if not sec and side == "sell":
-        raise ValueError(f"未知标的 {code}，卖出前需先有持仓")
-    if side == "sell":
-        hold = {r["code"]: r for r in holdings_rows(conn)}
-        h = hold.get(code_n)
+    if side == "sell" and check_available:
+        if not sec:
+            raise ValueError(f"未知标的 {code}，卖出前需先有持仓（补录真实成交可加 --force）")
+        h = {r["code"]: r for r in holdings_rows(conn)}.get(code_n)
         if not h or (h.get("available") or 0) + 1e-9 < float(qty):
-            raise ValueError(f"可卖数量不足：{code_n} 可卖 {(h or {}).get('available')}，卖出 {qty}")
+            raise ValueError(f"可卖数量不足：{code_n} 可卖 {(h or {}).get('available')}，卖出 {qty}（补录真实成交可加 --force）")
     cur = conn.execute("INSERT INTO operations(trade_date, trade_time, side, op_text, code, code_raw, name, qty, price, "
                        "advice_id, note, source, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (C.norm_date(trade_date), trade_time, side, "买入" if side == "buy" else "卖出", code_n, str(code),
@@ -454,3 +356,84 @@ def add_account_snapshot(conn, *, as_of_date, total_assets, market_value=None, c
                        (C.norm_date(as_of_date), float(total_assets), market_value, cash, float_pnl, position_ratio,
                         "manual", 1, C.iso(), by))
     return cur.lastrowid
+
+
+_HOLDING_FIELDS = ("name", "market_type", "shares", "available_base", "base_date", "cost", "currency", "stance")
+
+
+def set_holding(conn, code, *, by="manual", **fields) -> dict:
+    """新增或更新一只持仓（按券商快照）。只改传入的字段；新建时 shares 必填，available_base 默认等于 shares。
+    fields 取 name / market_type / shares / available_base / base_date / cost / currency / stance。"""
+    bad = set(fields) - set(_HOLDING_FIELDS)
+    if bad:
+        raise ValueError(f"未知字段 {sorted(bad)}")
+    code_n, market = _norm(code)
+    old = db.one(conn, "SELECT * FROM holdings WHERE code=?", (code_n,))
+    if old is None and fields.get("shares") is None:
+        raise ValueError(f"{code_n} 还不是持仓：新建需要给出持仓数量")
+    rec = {k: (old or {}).get(k) for k in _HOLDING_FIELDS}
+    rec.update({k: v for k, v in fields.items() if v is not None})
+    rec["shares"] = float(rec["shares"])
+    rec["available_base"] = float(rec["available_base"] if rec.get("available_base") is not None else rec["shares"])
+    if rec["shares"] < 0 or rec["available_base"] < 0:
+        raise ValueError("数量不能为负")
+    if rec["available_base"] > rec["shares"] + 1e-9:
+        raise ValueError(f"可用 {rec['available_base']:g} 大于持仓 {rec['shares']:g}")
+    if rec.get("cost") is not None:
+        rec["cost"] = float(rec["cost"])
+    rec["base_date"] = C.norm_date(rec["base_date"]) if rec.get("base_date") else None
+    rec["currency"] = rec.get("currency") or "CNY"
+    if not rec.get("name"):
+        sec = db.one(conn, "SELECT name FROM securities WHERE code=?", (code_n,))
+        rec["name"] = (sec or {}).get("name")
+    now = C.iso()
+    _upsert_security(conn, code_n, market, rec["name"], rec["market_type"], rec["currency"], now)
+    if old is None:
+        pos = (db.one(conn, "SELECT MAX(position) AS m FROM holdings") or {}).get("m")
+        conn.execute("INSERT INTO holdings(code, code_raw, name, market_type, shares, available_base, base_date, cost, currency, "
+                     "stance, position, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (code_n, str(code).strip(), rec["name"], rec["market_type"], rec["shares"], rec["available_base"],
+                      rec["base_date"], rec["cost"], rec["currency"], rec["stance"], (pos if pos is not None else -1) + 1, now, by))
+    else:
+        conn.execute("UPDATE holdings SET name=?, market_type=?, shares=?, available_base=?, base_date=?, cost=?, currency=?, "
+                     "stance=?, updated_at=?, updated_by=? WHERE code=?",
+                     (rec["name"], rec["market_type"], rec["shares"], rec["available_base"], rec["base_date"], rec["cost"],
+                      rec["currency"], rec["stance"], now, by, code_n))
+    _history(conn, code_n, {"code": code_n, **rec}, by, "update" if old else "create")
+    return {"code": code_n, **rec}
+
+
+def remove_holding(conn, code, *, by="manual") -> bool:
+    """清仓后移出持仓表（历史留在 holdings_history，成交流水不动）。"""
+    code_n = norm_code(code)
+    cur = conn.execute("DELETE FROM holdings WHERE code=?", (code_n,))
+    if cur.rowcount:
+        _history(conn, code_n, None, by, "removed")
+    return bool(cur.rowcount)
+
+
+def set_stance(conn, code, stance, *, by="manual") -> str | None:
+    """改持仓的「当前定位」，返回旧定位；不是持仓时抛 KeyError。"""
+    code_n = norm_code(code)
+    old = db.one(conn, "SELECT * FROM holdings WHERE code=?", (code_n,))
+    if old is None:
+        raise KeyError(code_n)
+    now = C.iso()
+    conn.execute("UPDATE holdings SET stance=?, updated_at=?, updated_by=? WHERE code=?", (stance, now, by, code_n))
+    _history(conn, code_n, {**{k: old[k] for k in ("code", *_HOLDING_FIELDS)}, "stance": stance}, by, "stance")
+    return old["stance"]
+
+
+def replace_watchlist(conn, rows: list[dict]) -> int:
+    """整体替换自选股：rows=[{code,name,industry,added,source,focus}] 置为 active 并按顺序排；
+    不在新名单里的旧行置 active=0（保留，可追溯）。"""
+    conn.execute("UPDATE watchlist SET active=0")
+    for i, r in enumerate(rows):
+        raw = str(r["code"]).strip()
+        conn.execute("INSERT INTO watchlist(code, code_raw, name, industry, added_date, source, focus, active, position) "
+                     "VALUES (?,?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET code_raw=excluded.code_raw, name=excluded.name, "
+                     "industry=excluded.industry, added_date=excluded.added_date, source=excluded.source, focus=excluded.focus, "
+                     "active=1, position=excluded.position",
+                     (norm_code(raw), raw, r.get("name") or "", r.get("industry") or "", r.get("added") or "",
+                      r.get("source") or "", " ".join(str(r.get("focus") or "").split()), i))
+    return len(rows)

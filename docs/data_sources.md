@@ -10,13 +10,14 @@
 
 | 目录 | 文件 | 性质 |
 |---|---|---|
-| `data/portfolio/` | `account.csv`、`holdings.csv`、`operations.csv`、`thesis.json` | 账户与持仓台账（个人资产） |
+| `data/fw.db` | SQLite：`holdings`、`account_snapshots`、`operations`、`watchlist` 等表 | 持仓 / 账户 / 成交 / 自选股台账的**唯一真源**（个人资产），另含决策、建议、运行记录；经 `fw.store.ledger` 读写 |
+| `data/portfolio/` | `thesis.json`、`holding_horizon.json` | 持仓定位前提、执行计划 |
 | `data/config/` | `rules_params.json`、`risk_policy.json`、`policy_signals.json`、`core_sleeves.json` | 人维护的规则与策略配置 |
 | `data/derived/` | `rules_auto.json`、`core_auto.json` | 脚本生成的校准 / 复查产物 |
-| `data/watchlist/` | `watchlist.csv` | 自选股名单 |
+| `data/watchlist/history/` | `<选股日>.json` | 周度选股历史（名单本身在 fw.db） |
 | `data/report/` | `YYYYMMDD.md`、`{core,eval,signals,calib,core_risk}/` | 业务结论日志（给人读，不入库） |
 
-代码统一通过 `datamul.py`（`src/fw/util/datamul.py`）的 `data_path(文件名)` 读写这些文件，读写路径自动一致；`cache/`、`profiles/` 等运行时产物仍在原处；业务日志在 `data/report/`，技术运行日志在 `logs/`；`announcements/`、`research/` 下的数据已归档到 `data/announcements/`、`data/research/`。可用 `fw datamul check` 校验归档完整性。
+台账不再用 CSV：2026-11-30 起最后一版 CSV 归档在 `data/backup/csv-final-20261130/`，系统不再读取；需要人看的表格用 `fw store export-csv` 导出只读副本。迁移到新机器只需拷贝 `data/fw.db`（先 `fw store backup` 取一致快照）。其余 JSON 文件统一通过 `datamul.py`（`src/fw/util/datamul.py`）的 `data_path(文件名)` 读写，读写路径自动一致；`cache/`、`profiles/` 等运行时产物仍在原处；业务日志在 `data/report/`，技术运行日志在 `logs/`；`announcements/`、`research/` 下的数据已归档到 `data/announcements/`、`data/research/`。可用 `fw datamul check` 校验归档完整性。
 
 ## 接口一览
 
@@ -50,10 +51,10 @@
 | `read_profile` | 档案 | 本地 profiles/{代码}.md（不存在时先同步） | A股/港股/ETF | code | 资料档案 Markdown 全文：基本信息、简介、主营构成、经营评述/基金档案、前十大持仓 |
 | `sync_announcements` | 档案 | announcements 接口 → 本地 data/announcements/{代码}.md | 全部持仓 | codes=可选, days=3, n=30 | 增量合并公告档案（首次回溯90天，按链接去重）；返回每只的新增公告 new、今日公告 today、状态 |
 | `read_announcements` | 档案 | 本地 data/announcements/{代码}.md（不联网） | A股/港股/ETF | code, days=30 | 近N天公告：日期、标题、类别、来源、收录时间、链接 |
-| `holdings` | 持仓 | 本地 holdings.csv + operations.csv | - | 无 | 名称、持仓数量、**今日可用数量**（按 T+1 自动推导）、成本价、币种、当前定位 |
+| `holdings` | 持仓 | fw.db 持仓表 + 成交流水 | - | 无 | 名称、持仓数量、**今日可用数量**（按 T+1 自动推导）、成本价、币种、当前定位 |
 | `thesis` | 持仓 | 本地 thesis.json（写入用 thesis.py） | 全部持仓 | codes=可选 | 每只持仓的定位前提：内容、类别、状态（待核实/成立/存疑/失效）、上次核实日期、距今天数、是否需核实、近 3 天的自动定位调整（changed）、14 天内被撤回的调整（reverted） |
 | `commodity` | 商品 | 钨：中钨在线 ctia.com.cn 日评；国内期货：新浪期货日K+实时；外盘期货：新浪；BDI：东方财富 | 商品 / 行业价格品种 | ids=品种ID列表（可选，默认全部；thesis.py link 查看可选） | 品种名、单位、最新值及日期、1日/1周/1月变化%、近30天高低、最近6个点（钨精矿/APT、沪铝/沪铜/原油/碳酸锂/集运/沪金、布油/WTI/美气、BDI） |
-| `account` | 持仓 | 本地 account.csv | - | 无 | 总资产、总市值、可用资金、浮动盈亏、仓位 |
+| `account` | 持仓 | fw.db 最新账户快照 | - | 无 | 总资产、总市值、可用资金、浮动盈亏、仓位 |
 | `snapshot` | 汇总 | 组合以上接口 | 全部持仓 | mode=premarket/intraday | premarket：开市状态、指数、账户、每只持仓的行情+盈亏+技术位+近5日资金流+两融+近3日公告+新增公告+新闻、ETF溢价、南向资金、板块资金榜、7x24快讯、定位前提 thesis、关联商品价格 commodity，并刷新资料档案；intraday：行情+盈亏+技术位+实时资金流+当日公告+新增公告、ETF溢价、南向、板块资金榜（commodity 取盘前缓存） |
 | `all_a_shares` | 选股 | 东财 push2 clist → 新浪行情中心 `Market_Center.getHQNodeData?node=hs_a` → 本地快照 `cache/universe/`（stale=true） | 沪深A股 | as_of | 全市场代码、名称、现价、涨跌幅、成交额、换手、PE、PB、总/流通市值、行业（新浪行业节点，缓存 7 天）、来源 |
 | `screen_base` | 选股 | 本地计算 | all_a_shares 的行 | rows, rules | 按 `signals/universe.json` 的 screen 过滤后的候选与剔除原因 |
@@ -71,7 +72,7 @@
 | `profiles/{代码}.md` | 股票：基本信息、公司简介、主营构成（按行业/产品/地区，含收入占比和毛利率）、经营评述、经营范围；ETF：基金档案、投资目标、前十大持仓 | `snapshot mode=premarket` 自动调用 `sync_profiles`，每天最多刷新一次（当天已更新则跳过）；手动强制：`call("sync_profiles", force=true)` |
 | `data/announcements/{代码}.md` | 公告档案表：公告日期、标题、类别、来源、收录时间、原文链接 | 盘前和盘中 snapshot 都会调用 `sync_announcements`：首次建档回溯 90 天，之后每次拉近 2~3 天、按链接去重后增量追加，只增不删。snapshot 里的 `announcements_new` 就是本次新收录的公告 |
 
-- 文件名用代码，港股沿用 holdings.csv 写法（`0100.HK.md`）。holdings.csv 新增持仓后，下次运行会自动建档；已清仓的标的档案保留不删。
+- 文件名用代码，港股沿用持仓代码原写法（`0100.HK.md`）。新增持仓后，下次运行会自动建档；已清仓的标的档案保留不删。
 - 两个目录都由脚本生成，不要手动编辑（公告档案靠解析表格行来去重）。
 - 「收录时间」是本地第一次抓到这条公告的时间，可用来区分盘后新出的公告。
 - 读档案不联网：`call("read_profile", code=600353)`、`call("read_announcements", code=0100.HK, days=30)`。
@@ -99,30 +100,31 @@
 
 ## 控制台（web/console.html，接口见 web/README.md）
 
-- 数据：经网页服务 fw-web（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/portfolio/`、`cache/snapshot_latest.json`（盘前 / 盘中 flow 写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
+- 数据：经网页服务 fw-web（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/fw.db`、`data/portfolio/thesis.json`、`cache/snapshot_latest.json`（盘前 / 盘中 flow 写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
 - 页面：持仓总览 / 股市追踪（持仓 + 自选总表，右侧抽屉看个股日K、技术位、资金流、公告、资料；近期动态；行业景气与政策）/ 分析日志 / 操作日志 / 服务运维（触发 flow、重启服务）/ 系统配置（编辑配置）；后两页需 fw-web，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
-- 实际成交记录在 `operations.csv`（UTF-8 BOM），表头 `日期,时间,操作,名称,代码,数量,价格,备注`，例如 `2026-10-30,10:05,卖出,旭光电子,600353,1000,12.30,止损`。用 `fw record-op 买入 600353 500 19.80 --note 理由` 追加。
+- 实际成交记录在 fw.db 的 `operations` 表（日期、时间、买/卖、名称、代码、数量、价格、备注）。用 `fw record-op 买入 600353 500 19.80 --note 理由` 录入；卖出默认校验可卖数量，补录已发生、但持仓快照还没更新的真实成交加 `--force`。流水只增不改，录错了用一笔反向记录冲销并在备注说明。
 
 ## 可用数量（T+1 自动推导）
 
-A 股和境内 ETF 是 T+1：当日买入的份额次日才能卖。券商 App 里的「可用数量」每天自动变化，但 `holdings.csv` 里的「可用数量」是**某一天的快照**，跨过交易日就会失真——昨天买入被冻结的部分今天已经解冻，CSV 里却还是昨天的数字，导致给出的可卖数量被低估。
+A 股和境内 ETF 是 T+1：当日买入的份额次日才能卖。券商 App 里的「可用数量」每天自动变化，但持仓表里的可用数量是**某一天的快照**，跨过交易日就会失真——昨天买入被冻结的部分今天已经解冻，快照里却还是昨天的数字，导致给出的可卖数量被低估。
 
-因此 `holdings.csv` 增加一列 **`可用基准日`**，标明这批「可用数量」对应哪一天；`src/fw/sources/ops.py` 按交易日历（取上证指数日 K 的日期序列，天然跳过周末与休市日）把它推进到今天：
+因此持仓表带一个**可用基准日**（`base_date`），标明这批可用数量对应哪一天；`src/fw/sources/ops.py` 按交易日历（取上证指数日 K 的日期序列，天然跳过周末与休市日）把它推进到今天：
 
 ```
 available(今天) = shares(今天) − locked(今天)
 ```
 
-- 基准日的冻结份额（`持仓数量 − 可用数量`）在**基准日的下一个交易日**解冻。
-- `operations.csv` 中基准日之后的每笔成交逐笔推进：当日买入 → 计入冻结，当日卖出 → 立即减少可用。
+- 基准日的冻结份额（持仓数量 − 可用数量）在**基准日的下一个交易日**解冻。
+- 成交流水中基准日之后的每笔成交逐笔推进：当日买入 → 计入冻结，当日卖出 → 立即减少可用。
 - 港股通和跨境 QDII ETF（159659）是 T+0，当日买入即可卖，不冻结。
-- 没有 `可用基准日`、或基准日不是交易日时，沿用 CSV 原值并在快照里标记 `available_derived=false`。
+- 没有基准日、或基准日不是交易日时，沿用快照原值并在快照里标记 `available_derived=false`。
 
 **日常维护**：
 
 1. 成交后跑 `fw record-op 买入 600353 500 19.80`（或 `卖出`）。港股写 `0100.HK` 即可。
-2. 把 `holdings.csv` 的 `持仓数量` 同步为最新值，并把 `可用基准日` 更新为**该快照对应的日期**（通常是最后一次改仓当天）。
-3. 「可用数量」列不再需要手工改——它由基准日 + `operations.csv` 推导；建议把它当作基准日的快照值，只在重设基准日时更新。
+2. 对照券商持仓更新快照：`fw store holding set 600353 --shares 3500 --available 3000 --base-date 2026-11-30`（基准日填**该快照对应的日期**，通常是最后一次改仓当天）；新建仓另加 `--name 名称 --market A股|A股ETF|港股通|QDII ETF（T+0） --cost 成本`，清仓后 `fw store holding rm 600353`。每次变更都记入 `holdings_history`，`fw store reconcile` 用它和成交流水对账。
+3. 可用数量不需要每天改——它由基准日 + 成交流水推导，只在重设基准日时一并更新。
+4. 账户快照：`fw store account set 总资产 --cash 可用资金 --mv 总市值 --pnl 浮动盈亏 --ratio 仓位 [--date D]`。
 
 推导逻辑的单元测试：`fw test`（覆盖跨交易日、跨周末、当日买入冻结、次日解冻、卖出、T+0、无基准日等场景）。
 
@@ -149,7 +151,7 @@ available(今天) = shares(今天) − locked(今天)
 - **做T**（必须成对）：价格先进入建议区间才算成交（高抛挂区间下沿、低吸挂区间上沿）；有成对区间 pair_zone 时，成交后当日或次日到达回补区上沿 / 卖回区下沿记 ✅“回补成交”（t_pair_edge 为两腿价差），没到记 ❌；旧信号无 pair_zone 仍按反向波动 ≥ `eval.t_target_pct`（3%）判定。当天没到价记 ⚪（不计胜率，也不算收益）。
 - **交易仓买入**（带 `tp_price` 的加仓/自选低吸/自选突破）：另算 `tp_edge` / `tp_hit`：次日起 5 个交易日内最高价碰到止盈价记 +3%，否则按第 5 日收盘/信号价−1；不满 5 日不出结果。校准的实盘样本用 tp_edge。
 - **异动**：只记录涨跌，不评对错。
-- **实际操作**：operations.csv 的每笔成交匹配最近的同向建议，算执行偏差（成交价相对信号价）和持有到收盘的效果。
+- **实际操作**：成交流水（fw.db `operations`）的每笔成交匹配最近的同向建议，算执行偏差（成交价相对信号价）和持有到收盘的效果。
 - **分组统计**：按信号类型、规则、来源/判断（规则候选被采纳/否决/未判断、大模型自提）、是否发送。被否决的候选也打分，用来检验“大模型否决得对不对”。
 
 港股历史日只有日 K（报告标 ≈）；A 股历史日用 5 分钟 K（约 6 个交易日内）。每天运行会刷新近 8 个交易日的 T+1/T+3/T+5。
@@ -167,11 +169,11 @@ fw test                                   # 全部离线单元测试
 
 ## 自选股（观察池，周度选股生成）
 
-名单每周六由 `stock_selection` 重写（约 20 只，长线 / 短线各半），历史在 `data/watchlist/history/<选股日>.json`，写入前备份为 `watchlist.csv.bak`。新架构里观察池标的和持仓一样每个时点进入逐股结论，下文的 `watch_dip` / `watch_break` 规则信号只用于收盘评估与校准（legacy 引擎）。
+名单每周六由 `stock_selection` 整体替换（约 20 只，长线 / 短线各半），写在 fw.db 的 `watchlist` 表：新名单 `active=1`，落选的旧行置 `active=0` 保留可追溯；完整选股过程在 `data/watchlist/history/<选股日>.json`。新架构里观察池标的和持仓一样每个时点进入逐股结论，下文的 `watch_dip` / `watch_break` 规则信号只用于收盘评估与校准（legacy 引擎）。
 
 | 文件 / 字段 | 作用 |
 |---|---|
-| `watchlist.csv` | 名单：代码、名称、行业、加入日期、来源、关注要点。由周度选股写（原子替换）；人要补充代码用 `signals/universe.json` 的 `pools.codes`；已经持有的代码会自动从自选里剔除 |
+| fw.db `watchlist` 表 | 名单：代码、名称、行业、加入日期、来源、关注要点。由周度选股写（`fw.store.watchlist`，事务内整体替换）；人要补充代码用 `signals/universe.json` 的 `pools.codes`；已经持有的代码会自动从自选里剔除 |
 | `src/fw/sources/watchlist.py` | `watch_tech()` 用前一交易日及以前的 130 根日 K 算 MA5/10/20/60、20/60 日高低点、5/20 日涨幅、5 日均量，按天缓存到 `cache/watch_tech.json`；`watch_rows()` 批量取实时行情并合并技术位 |
 | 快照 `watchlist` 字段 | `snapshot.py` 每次采集都写入；盘前同时给自选股同步近 3 天公告（写入 `announcements_new`）和公司资料（超过 7 天才刷新） |
 | `rules_params.json` 的 `watch` 段 | 阈值和开关（`enabled`） |

@@ -38,10 +38,9 @@ def _net():
 
 @task(name="sync_ledger", retries=1, retry_delay_seconds=30, timeout_seconds=300)
 def sync_ledger() -> dict:
+    """台账本身就在 fw.db；这里只把仍是文件的 thesis.json / 旧 signals jsonl 同步进库，并对账。"""
     from fw.store import ledger
-    if ledger.ledger_source() != "csv":
-        return {"skipped": "ledger_source=sqlite"}
-    res = ledger.import_all(by="flow")
+    res = ledger.import_files(by="flow")
     rec = ledger.reconcile()
     if not rec["ok"]:
         _log().warning("台账对账有差异：%s", rec["issues"][:5])

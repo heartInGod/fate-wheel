@@ -88,7 +88,7 @@ def _safe(errors, label, fn, *a, **kw):
 def snapshot(mode="intraday"):
     """mode=premarket：盘前全量（行情+技术位+近5日资金+两融+近3日公告+个股新闻+快讯），并刷新 profiles/ 资料档案；
     mode=intraday：盘中轻量（行情+技术位+实时资金流+板块资金+当日公告）。
-    watchlist 为自选股（watchlist.csv）：行情一次批量拉取 + 技术位按天缓存；盘前另同步其公告（announcements_new）
+    watchlist 为自选股（fw.db watchlist）：行情一次批量拉取 + 技术位按天缓存；盘前另同步其公告（announcements_new）
     并把超过 7 天的资料档案刷新一次；盘中只看行情，不拉自选股公告。
     两种模式都会同步 data/announcements/ 公告档案，announcements_new 为上次同步后新收录的公告。
     market_pulse 为宽基 ETF 同时刻量能（识别国家队护盘迹象，盘前即上一交易日全天）；

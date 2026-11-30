@@ -49,12 +49,6 @@
     }
    }
   },
-  "ledger_source": {
-   "type": [
-    "string",
-    "null"
-   ]
-  },
   "age_days": {
    "type": [
     "integer",
