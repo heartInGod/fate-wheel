@@ -40,7 +40,7 @@ prompts/  schemas/   决策 prompt 与 JSON Schema（schemas 由 setup/gen_schem
 config/              system.json（运行模式）llm.json（模型）holidays.json（休市日）notify.json（通知渠道）
 data/                台账 portfolio/、规则参数 config/、日志 report/、数据包 daily/、fw.db（不入库）
 setup/               install.sh、systemd 单元、部署说明、微信桥接
-web/                 控制台页面（console.html + app.js + style.css）
+web/                 控制台页面（console.html + app.js + settings.js + style.css），由网页服务 fw-web 提供
 docs/                方案、业务规则、数据接口
 ```
 
@@ -60,15 +60,15 @@ docs/                方案、业务规则、数据接口
 
 ```bash
 bash setup/install.sh --systemd     # 依赖、数据库、Prefect server/worker、注册部署、fw 包装命令
-fw start                            # 启动服务（Prefect server + worker）；已在运行则重启
+fw start                            # 启动服务（Prefect server + worker + 控制台网页服务 fw-web）；已在运行则重启
 fw stop                             # 关闭服务
-fw view                             # 打开控制台（先用本地缓存刷新数据）
+fw view                             # 打开控制台 http://127.0.0.1:8765（先用本地缓存刷新数据）
 fw ctl status                       # 今天的运行、通知、LLM 用量、部署与 worker
 fw ctl run premarket --force        # 手动跑一次盘前
 fw ctl decisions                    # 当天决策与校验结果
 fw test                             # 离线单元测试
 ```
 
-LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`，或双击 `web/console.html`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）。
+LLM 配置放在 `~/.config/fate-wheel/env`（权限 600），详见 `setup/README.md`。控制台：`fw view`（数据由 `fw console` 生成，收盘 flow 每天自动刷新）；「系统配置」页签可编辑运行配置、规则参数、选股与信号配置，手动触发 flow、重启服务（说明见 `setup/README.md`「控制台网页服务」）。fw-web 未运行时也可双击 `web/console.html` 只读查看。
 
 > ⚠️ 所有提醒仅供个人研究参考，不构成投资建议；系统不自动下单。

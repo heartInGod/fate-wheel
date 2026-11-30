@@ -4,7 +4,8 @@
 服务：
   fw start                             启动服务（Prefect server + worker）；已在运行则重启
   fw stop                              关闭服务
-  fw view [--no-refresh]               打开控制台 web/console.html（默认先用本地缓存刷新数据）
+  fw view [--no-refresh]               打开控制台（网页服务在运行时可改系统配置、触发 flow、重启服务）
+  fw web [--port N]                    前台运行控制台网页服务（平时由 systemd 服务 fw-web 运行）
 
 后台系统（Prefect 编排，设计见 docs/refactor/agent_system_design.md）：
   fw ctl status                        今天跑得怎样（flow 运行、通知、LLM 用量、Prefect 部署与 worker）
@@ -36,7 +37,8 @@ if SRC not in sys.path:
 COMMANDS = {
     "start":     ("fw.service", "启动服务（Prefect server + worker）；已在运行则重启"),
     "stop":      ("fw.service", "关闭服务"),
-    "view":      ("fw.service", "打开控制台 web/console.html"),
+    "view":      ("fw.service", "打开控制台"),
+    "web":       ("fw.webapp", "控制台网页服务（系统配置 / 触发 flow / 重启服务；只监听 127.0.0.1）"),
     "store":     ("fw.cli", "SQLite 台账：import / reconcile / export-csv / status / backup / op add / account set"),
     "ctl":       ("fw.cli", "运维：status / run <flow> / pause / resume / llm / decisions"),
     "flows":     ("fw.cli", "Prefect 部署：deploy"),

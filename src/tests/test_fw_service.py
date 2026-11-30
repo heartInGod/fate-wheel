@@ -9,32 +9,59 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from fw import service as S  # noqa: E402
 
 
-class ServiceTest(unittest.TestCase):
-    def run_start(self, active):
-        calls = []
-        with mock.patch.object(S, "is_active", side_effect=lambda u: active or bool(calls)), \
-             mock.patch.object(S, "_systemctl", side_effect=lambda *a: calls.append(a) or 0), \
-             mock.patch.object(S, "server_healthy", return_value=True), \
-             mock.patch.object(S, "running_flows", return_value=[]), \
-             mock.patch.object(S, "status_line", return_value=""):
-            self.assertEqual(S.start(), 0)
-        return calls
+class FakeSystemd:
+    """按 systemctl 动作维护各单元的运行状态。"""
 
+    def __init__(self, active=()):
+        self.state = {u: u in active for u in (S.SERVER, S.WORKER, S.WEB)}
+        self.calls = []
+
+    def systemctl(self, verb, unit):
+        self.calls.append((verb, unit))
+        self.state[unit] = verb in ("start", "restart")
+        return 0
+
+    def patches(self):
+        return [mock.patch.object(S, "is_active", side_effect=lambda u: self.state.get(u, False)),
+                mock.patch.object(S, "_systemctl", side_effect=self.systemctl),
+                mock.patch.object(S, "installed", return_value=True),
+                mock.patch.object(S, "server_healthy", return_value=True),
+                mock.patch.object(S, "running_flows", return_value=[]),
+                mock.patch.object(S, "status_line", return_value="")]
+
+
+def run(fake, fn):
+    ps = fake.patches()
+    for p in ps:
+        p.start()
+    try:
+        return fn()
+    finally:
+        for p in reversed(ps):
+            p.stop()
+
+
+class ServiceTest(unittest.TestCase):
     def test_start_when_stopped_and_restart_when_running(self):
-        self.assertEqual(self.run_start(False), [("start", S.SERVER), ("start", S.WORKER)])
-        self.assertEqual(self.run_start(True), [("restart", S.SERVER), ("restart", S.WORKER)])
+        f = FakeSystemd()
+        self.assertEqual(run(f, S.start), 0)
+        self.assertEqual(f.calls, [("start", S.SERVER), ("start", S.WORKER), ("start", S.WEB)])
+        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
+        self.assertEqual(run(f, S.start), 0)
+        self.assertEqual(f.calls, [("restart", S.SERVER), ("restart", S.WORKER), ("restart", S.WEB)])
+
+    def test_restart_backend_leaves_web_alone(self):
+        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
+        self.assertEqual(run(f, S.restart_backend), 0)
+        self.assertEqual(f.calls, [("restart", S.SERVER), ("restart", S.WORKER)])
 
     def test_stop_order_and_noop(self):
-        calls = []
-        with mock.patch.object(S, "is_active", return_value=True), \
-             mock.patch.object(S, "_systemctl", side_effect=lambda *a: calls.append(a) or 0), \
-             mock.patch.object(S, "running_flows", return_value=[]), \
-             mock.patch.object(S, "status_line", return_value=""):
-            self.assertEqual(S.stop(), 0)
-        self.assertEqual(calls, [("stop", S.WORKER), ("stop", S.SERVER)])
-        with mock.patch.object(S, "is_active", return_value=False), mock.patch.object(S, "_systemctl") as sc:
-            self.assertEqual(S.stop(), 0)
-            sc.assert_not_called()
+        f = FakeSystemd(active=(S.SERVER, S.WORKER, S.WEB))
+        self.assertEqual(run(f, S.stop), 0)
+        self.assertEqual(f.calls, [("stop", S.WEB), ("stop", S.WORKER), ("stop", S.SERVER)])
+        f = FakeSystemd()
+        self.assertEqual(run(f, S.stop), 0)
+        self.assertEqual(f.calls, [])
 
     def test_dispatch(self):
         with mock.patch.object(S, "view", return_value=0) as v:

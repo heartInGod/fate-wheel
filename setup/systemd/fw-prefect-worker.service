@@ -15,6 +15,8 @@ Environment=PATH=/home/fox/.local/bin:/home/fox/.minimax-code/bin:/usr/local/bin
 # API Key 等放在这里（权限 600），也会被 fw.llm.config 自动读取
 EnvironmentFile=-/home/fox/.config/fate-wheel/env
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do curl -sf http://127.0.0.1:4200/api/health >/dev/null && exit 0; sleep 2; done; exit 1'
+# 上一个 worker 的子进程已随重启结束：残留的运行中 flow run 标记为崩溃，释放部署并发槽位（否则后续定时运行全被取消）
+ExecStartPre=-/home/fox/projects/fate-wheel/.venv/bin/python /home/fox/projects/fate-wheel/main.py ctl reap
 ExecStart=/home/fox/projects/fate-wheel/.venv/bin/prefect worker start --pool fw-local --type process
 Restart=always
 RestartSec=10

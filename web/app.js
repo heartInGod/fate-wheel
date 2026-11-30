@@ -593,7 +593,7 @@ function coreView(){
 }
 
 /* ---------------- router ---------------- */
-function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops'].includes(tab)?tab:'overview',code:arg,arg}}
+function currentRoute(){const [tab,arg]=(location.hash.slice(1)||'overview').split('/');return {tab:['overview','stock','watch','core','logs','ops','settings'].includes(tab)?tab:'overview',code:arg,arg}}
 function render(soft){
   const r=currentRoute();
   document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.tab===r.tab));
@@ -605,6 +605,7 @@ function render(soft){
   else if(r.tab==='core')coreView();
   else if(r.tab==='logs'){if(soft)return;logsView(r.arg)}
   else if(r.tab==='ops'){if(soft)return;opsView()}
+  else if(r.tab==='settings'){if(soft)return;window.FW_SETTINGS($('#view'),r.arg)}
   if(soft)window.scrollTo(0,y);
 }
 window.addEventListener('hashchange',()=>{render(false);window.scrollTo(0,0)});

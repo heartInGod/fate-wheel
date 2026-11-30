@@ -32,7 +32,7 @@ echo "== 3. 数据库：迁移 + 从 CSV 导入 + 对账"
 if [ "$1" = "--systemd" ]; then
   echo "== 4. systemd 服务"
   grep -q "systemd=true" /etc/wsl.conf 2>/dev/null || echo "⚠ /etc/wsl.conf 未启用 systemd：加入 [boot] systemd=true 后在 Windows 执行 wsl --shutdown"
-  sudo cp setup/systemd/fw-prefect-*.service /etc/systemd/system/
+  sudo cp setup/systemd/fw-prefect-*.service setup/systemd/fw-web.service /etc/systemd/system/
   sudo systemctl daemon-reload
   sudo systemctl enable --now fw-prefect-server.service
 fi
@@ -54,7 +54,9 @@ echo "== 6. work pool / 全局并发 / 部署"
 if [ "$1" = "--systemd" ]; then
   sudo systemctl enable fw-prefect-worker.service
   sudo systemctl restart fw-prefect-worker.service   # 代码更新后让 worker 重新加载
-  systemctl --no-pager status fw-prefect-server fw-prefect-worker | head -20
+  sudo systemctl enable fw-web.service
+  sudo systemctl restart fw-web.service              # 控制台网页服务：http://localhost:8765/web/console.html
+  systemctl --no-pager status fw-prefect-server fw-prefect-worker fw-web | head -30
 else
   echo "未装 systemd：手动启动 worker → PREFECT_HOME=$PREFECT_HOME .venv/bin/prefect worker start --pool fw-local --type process"
 fi

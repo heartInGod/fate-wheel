@@ -16,6 +16,8 @@
   fw ctl pause|resume <deployment>
   fw ctl llm [--date D]           当日 LLM 调用、token、费用
   fw ctl decisions [--date D]     当日决策与校验结果
+  fw ctl reap                     把 Prefect 里残留的 运行中 / 待运行 flow run 标记为崩溃并释放部署并发槽位
+                                  （worker 启动前自动执行：旧 worker 被重启时，它的子进程已一并结束）
 
   fw flows deploy [--paused]      注册/更新全部定时部署（src/fw/flows/deployments.py）
 
@@ -134,6 +136,37 @@ def _prefect_status(d):
         return {"error": f"Prefect API 不可用：{e}"[:300]}
 
 
+def reap_orphans() -> dict:
+    """worker（重）启动前调用：此时不可能有真正在跑的部署 flow run，残留的 RUNNING / PENDING / CANCELLING 都是孤儿。
+    不清理的话它们一直占着部署并发槽位（CANCEL_NEW），之后的定时运行会被全部取消。"""
+    import asyncio
+    from prefect.client.orchestration import get_client
+    from prefect.client.schemas.filters import (FlowRunFilter, FlowRunFilterDeploymentId, FlowRunFilterState,
+                                                FlowRunFilterStateType)
+    from prefect.states import Crashed
+    from fw.store import db
+
+    async def run():
+        async with get_client() as client:
+            runs = await client.read_flow_runs(flow_run_filter=FlowRunFilter(
+                state=FlowRunFilterState(type=FlowRunFilterStateType(any_=["RUNNING", "PENDING", "CANCELLING"])),
+                deployment_id=FlowRunFilterDeploymentId(is_null_=False)))   # 只管 worker 跑的部署运行；--local 运行在自己的进程里
+            for r in runs:
+                await client.set_flow_run_state(r.id, Crashed(message="worker 重启时仍未结束，已中断（fw ctl reap）"), force=True)
+            return [(str(r.id), r.name, r.expected_start_time.astimezone(C.TZ).strftime("%m-%d %H:%M") if r.expected_start_time else "")
+                    for r in runs]
+    try:
+        runs = asyncio.run(run())
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"Prefect API 不可用：{e}"[:300]}
+    if runs:
+        with db.session() as conn:
+            for rid, _, _ in runs:
+                conn.execute("UPDATE job_runs SET status='failed', ended_at=?, summary=? WHERE run_id=? AND status='running'",
+                             (C.iso(), C.dumps({"error": "worker 重启，运行中断（fw ctl reap）"}, None), rid))
+    return {"crashed": [{"id": i, "name": n, "expected": t} for i, n, t in runs]}
+
+
 def cmd_ctl(a):
     from fw.store import db, records
     d = C.norm_date(a.date) if a.date else C.today_str()
@@ -188,6 +221,9 @@ def cmd_ctl(a):
                     await client.resume_deployment(dep.id)
                 return {"deployment": dep.name, "paused": a.sub == "pause"}
         _p(asyncio.run(run()))
+    elif a.sub == "reap":
+        _need_venv()
+        _p(reap_orphans())
     elif a.sub == "llm":
         with db.session() as conn:
             _p({"usage": records.llm_usage(conn, d), "calls": db.rows(conn, "SELECT task, model, steps, requests, invalid_outputs, revisions, "
