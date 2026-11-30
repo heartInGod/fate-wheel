@@ -324,6 +324,9 @@ def run_selection(select_date, trade_date, *, run_id, job_run_id=None, client=No
                          "source": f"weekly-select-{C.compact_date(select_date)}", "focus": focus})
             picks.append({"code": p["code"], "name": cc.get("name"), "sleeve": s, "rank": rank, "reason": p["reason"],
                           "verdict": v})
+    # 手工加入的自选股（fw store watch add）不参与整体替换，原样留在名单末尾
+    picked = {r["code"] for r in rows}
+    rows += [w for k, w in old.items() if w.get("source") == ledger.MANUAL_SOURCE and k not in picked]
     removed = [{"code": k, "name": w.get("name"), "reason": "本周未入选"} for k, w in old.items() if k not in {r["code"] for r in rows}]
     tot = {k: sum((r.get(k) or 0) for r in llm_rows) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "latency_ms", "cost_usd")}
     hist = {"select_date": select_date, "trade_date": trade_date,

@@ -87,6 +87,20 @@ class StoreTest(TempEnv):
             self.assertEqual(db.one(conn, "SELECT active FROM watchlist WHERE code='600410'")["active"], 0)
         self.assertEqual([(w["code"], w["added"]) for w in wl.watchlist()], [("000001", "2026-11-28")])
 
+    def test_manual_watch_add_rm(self):
+        from fw.store import db, ledger
+        with db.session() as conn:
+            ledger.replace_watchlist(conn, [{"code": "000001", "name": "平安银行", "source": "weekly-select-20261128"}])
+            w = ledger.add_watch(conn, "sh603078", name="江化微")
+            self.assertEqual((w["code"], w["name"], w["source"]), ("603078", "江化微", "manual"))
+            ledger.add_watch(conn, "603078", focus="半导体材料")          # 再加一次：只更新给出的字段，名字保留
+            rows = ledger.watchlist_rows(conn)
+            self.assertEqual([(r["code"], r["name"], r["focus"]) for r in rows],
+                             [("000001", "平安银行", ""), ("603078", "江化微", "半导体材料")])
+            self.assertTrue(ledger.remove_watch(conn, "603078"))
+            self.assertFalse(ledger.remove_watch(conn, "603078"))
+            self.assertEqual([r["code"] for r in ledger.watchlist_rows(conn)], ["000001"])
+
     def test_import_files_idempotent(self):
         from fw.store import ledger
         r1 = ledger.import_files(by="test")

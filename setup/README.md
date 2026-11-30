@@ -47,7 +47,7 @@ env 文件每次运行时重新读取，改完不用重启服务。每日 LLM �
 | 手动触发 | `fw ctl run premarket [--date D] [--force] [--no-llm] [--wait]`：写命令队列，后台一秒内执行；同名作业正在跑时被拒绝。`--local` 在当前进程直接跑（排障，不经后台） |
 | 暂停 / 恢复定时 | `fw ctl pause intraday` / `fw ctl resume intraday`（后台不在线时下次启动生效；暂停的作业也不做启动补偿） |
 | 单步排障 | `fw step overnight\|archives\|main\|compute\|gate\|context\|research\|decide\|intraday\|review --date D` |
-| 台账（fw.db） | 记成交 `fw record-op 买入 600353 500 19.80 [--note 理由] [--force]`；持仓快照 `fw store holding set 600353 --shares 3000 --available 1500 --cost 19.8 --base-date 2026-11-30`（新建另加 `--name` `--market`）、清仓 `fw store holding rm 600353`、查看 `fw store holding list`；账户 `fw store account set 总资产 --cash 现金 --mv 市值`；`fw store status\|reconcile\|backup`；人看的 CSV 副本 `fw store export-csv` |
+| 台账（fw.db） | 记成交 `fw record-op 买入 600353 500 19.80 [--note 理由] [--force]`；持仓快照 `fw store holding set 600353 --shares 3000 --available 1500 --cost 19.8 --base-date 2026-11-30`（新建另加 `--name` `--market`）、清仓 `fw store holding rm 600353`、查看 `fw store holding list`；账户 `fw store account set 总资产 --cash 现金 --mv 市值`；自选股手工加入 / 移出 `fw store watch add 603078 600667`、`fw store watch rm 603078`（来源记 manual，周度选股整体替换时保留）；`fw store status\|reconcile\|backup`；人看的 CSV 副本 `fw store export-csv` |
 | 持仓前提 | `fw thesis list\|check\|propose\|contract ...` |
 | 系统日志 | `fw logs tail 50`；调度说明 `logs/<日>/sched.log`；服务日志 `journalctl -u fw-daemon -n 100` |
 | 前台排障 | `fw web`（就是后台本体，Ctrl+C 停止；不能与 systemd 的 fw-daemon 同时运行，端口冲突） |

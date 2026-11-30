@@ -7,6 +7,11 @@
                        [--currency CNY|HKD] [--stance 定位]
                                   按券商快照新增 / 更新持仓（只改给出的字段；新建必须给 --shares，可用默认等于持仓）
   fw store holding rm 代码          清仓后移出持仓表（历史保留在 holdings_history）
+  fw store watch list             当前自选股
+  fw store watch add 代码... [--name 名称] [--note 关注要点]
+                                  手工加入自选股（来源 manual，周度选股整体替换时保留）；长线复查后通过准入且在买入区
+                                  （或有政策分）的会出现在控制台候选区
+  fw store watch rm 代码...         移出自选股（手工加的只能这样移出）
   fw store op add 买入|卖出 代码 数量 价格 [--date D] [--time HH:MM] [--note 备注] [--advice ID] [--force]
                                   录入成交（同 fw record-op）
   fw store account set 总资产 [--cash 现金] [--mv 市值] [--pnl 浮盈亏] [--ratio 仓位] [--date D]
@@ -92,6 +97,15 @@ def cmd_store(a):
     elif a.sub == "holding" and a.args[:1] == ["rm"] and len(a.args) >= 2:
         with db.session() as conn:
             _p({"removed": ledger.remove_holding(conn, a.args[1], by="cli")})
+    elif a.sub == "watch" and a.args[:1] == ["list"]:
+        _p(ledger.watchlist_rows())
+    elif a.sub == "watch" and a.args[:1] == ["add"] and len(a.args) >= 2:
+        with db.session() as conn:
+            _p([ledger.add_watch(conn, c, name=a.name if len(a.args) == 2 else "", focus=a.note or "", by="cli")
+                for c in a.args[1:]])
+    elif a.sub == "watch" and a.args[:1] == ["rm"] and len(a.args) >= 2:
+        with db.session() as conn:
+            _p({c: ledger.remove_watch(conn, c, by="cli") for c in a.args[1:]})
     elif a.sub == "op" and a.args[:1] == ["add"] and len(a.args) >= 5:
         _, side, code, qty, price = a.args[:5]
         side = {"买入": "buy", "买": "buy", "buy": "buy", "卖出": "sell", "卖": "sell", "sell": "sell"}[side]
