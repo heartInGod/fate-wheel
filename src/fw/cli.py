@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw ctl ...` / `fw step ...`）。
+"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw cand ...` / `fw ctl ...` / `fw step ...`）。
 
   fw store status                 各表行数、最近一次文件同步
   fw store holding list           当前持仓（含 T+1 推导后的可用数量）
@@ -7,11 +7,6 @@
                        [--currency CNY|HKD] [--stance 定位]
                                   按券商快照新增 / 更新持仓（只改给出的字段；新建必须给 --shares，可用默认等于持仓）
   fw store holding rm 代码          清仓后移出持仓表（历史保留在 holdings_history）
-  fw store watch list             当前自选股
-  fw store watch add 代码... [--name 名称] [--note 关注要点]
-                                  手工加入自选股（来源 manual，周度选股整体替换时保留）；长线复查后通过准入且在买入区
-                                  （或有政策分）的会出现在控制台候选区
-  fw store watch rm 代码...         移出自选股（手工加的只能这样移出）
   fw store op add 买入|卖出 代码 数量 价格 [--date D] [--time HH:MM] [--note 备注] [--advice ID] [--force]
                                   录入成交（同 fw record-op）
   fw store account set 总资产 [--cash 现金] [--mv 市值] [--pnl 浮盈亏] [--ratio 仓位] [--date D]
@@ -19,6 +14,12 @@
   fw store import                 thesis.json / 旧 signals jsonl → fw.db（幂等；flow 开始时自动执行）
   fw store export-csv [目录]       导出人可读的 CSV 副本（默认 data/backup/csv-<日期>/；系统不读这些文件）
   fw store backup                 在线备份 fw.db
+
+  fw cand list                    手工候选名单（用户维护，总是显示在控制台候选区）
+  fw cand add 代码... [--name 名称] [--note 关注要点]
+                                  加入手工候选名单（只收沪深 A 股个股；用行情核对代码、补全名称）；估值与长线条件在下次
+                                  长线复查（fw core review，周五收盘后自动）后出现
+  fw cand rm 代码...               移出手工候选名单
 
   fw ctl status [--date D]        今日各作业运行与步骤、调度（下次触发 / 暂停）、后台是否在线、最近命令、通知与 LLM 用量
                                   （只读 fw.db，不需要连后台）
@@ -97,15 +98,6 @@ def cmd_store(a):
     elif a.sub == "holding" and a.args[:1] == ["rm"] and len(a.args) >= 2:
         with db.session() as conn:
             _p({"removed": ledger.remove_holding(conn, a.args[1], by="cli")})
-    elif a.sub == "watch" and a.args[:1] == ["list"]:
-        _p(ledger.watchlist_rows())
-    elif a.sub == "watch" and a.args[:1] == ["add"] and len(a.args) >= 2:
-        with db.session() as conn:
-            _p([ledger.add_watch(conn, c, name=a.name if len(a.args) == 2 else "", focus=a.note or "", by="cli")
-                for c in a.args[1:]])
-    elif a.sub == "watch" and a.args[:1] == ["rm"] and len(a.args) >= 2:
-        with db.session() as conn:
-            _p({c: ledger.remove_watch(conn, c, by="cli") for c in a.args[1:]})
     elif a.sub == "op" and a.args[:1] == ["add"] and len(a.args) >= 5:
         _, side, code, qty, price = a.args[:5]
         side = {"买入": "buy", "买": "buy", "buy": "buy", "卖出": "sell", "卖": "sell", "sell": "sell"}[side]
@@ -279,6 +271,23 @@ def cmd_step(a):
         print(__doc__)
 
 
+# ================================================================ cand
+
+def cmd_cand(a):
+    from fw import cands
+    try:
+        if a.sub == "list":
+            _p(cands.rows())
+        elif a.sub == "add" and a.args:
+            _p(cands.add(a.args, name=a.name or "", note=a.note or "", by="cli"))
+        elif a.sub == "rm" and a.args:
+            _p(cands.remove(a.args, by="cli"))
+        else:
+            print(__doc__)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     sys.argv_orig = argv  # _need_venv() 换解释器时原样传回 main.py
@@ -298,7 +307,7 @@ def main(argv=None):
     if a.help or not a.group:
         print(__doc__)
         return 0
-    {"store": cmd_store, "ctl": cmd_ctl, "step": cmd_step}.get(a.group, lambda _a: print(__doc__))(a)
+    {"store": cmd_store, "ctl": cmd_ctl, "step": cmd_step, "cand": cmd_cand}.get(a.group, lambda _a: print(__doc__))(a)
     return 0
 
 

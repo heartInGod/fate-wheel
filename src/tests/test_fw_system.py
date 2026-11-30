@@ -87,19 +87,40 @@ class StoreTest(TempEnv):
             self.assertEqual(db.one(conn, "SELECT active FROM watchlist WHERE code='600410'")["active"], 0)
         self.assertEqual([(w["code"], w["added"]) for w in wl.watchlist()], [("000001", "2026-11-28")])
 
-    def test_manual_watch_add_rm(self):
+    def test_manual_cands_add_rm(self):
+        from unittest import mock
+        from fw import cands
+        from fw.sources._http import DataSourceError
         from fw.store import db, ledger
         with db.session() as conn:
             ledger.replace_watchlist(conn, [{"code": "000001", "name": "平安银行", "source": "weekly-select-20261128"}])
-            w = ledger.add_watch(conn, "sh603078", name="江化微")
-            self.assertEqual((w["code"], w["name"], w["source"]), ("603078", "江化微", "manual"))
-            ledger.add_watch(conn, "603078", focus="半导体材料")          # 再加一次：只更新给出的字段，名字保留
-            rows = ledger.watchlist_rows(conn)
-            self.assertEqual([(r["code"], r["name"], r["focus"]) for r in rows],
-                             [("000001", "平安银行", ""), ("603078", "江化微", "半导体材料")])
-            self.assertTrue(ledger.remove_watch(conn, "603078"))
-            self.assertFalse(ledger.remove_watch(conn, "603078"))
-            self.assertEqual([r["code"] for r in ledger.watchlist_rows(conn)], ["000001"])
+        q = [{"code": "603078", "name": "江化微"}, {"code": "600667", "name": "太极实业"}]
+        with mock.patch("fw.sources.quotes.realtime_quotes", return_value=q):
+            r = cands.add(["sh603078", "600667"], by="test")
+        self.assertEqual([(w["code"], w["name"], w["source"]) for w in r["added"]],
+                         [("603078", "江化微", "manual"), ("600667", "太极实业", "manual")])
+        with mock.patch("fw.sources.quotes.realtime_quotes", side_effect=DataSourceError("断网")):
+            cands.add("603078", note="半导体材料", by="test")             # 已在名单：断网也能更新要点，名字保留
+            with self.assertRaises(ValueError):
+                cands.add("600000", by="test")                           # 断网且没给名称：不加
+            cands.add("600000", name="浦发银行", by="test")
+        with self.assertRaises(ValueError):
+            cands.add("159813", by="test")                               # ETF 不收
+        self.assertEqual([(w["code"], w["focus"]) for w in cands.rows()],
+                         [("603078", "半导体材料"), ("600667", ""), ("600000", "")])
+        self.assertEqual(cands.remove(["000001", "600667"], by="test"), {"000001": "不在手工候选名单", "600667": "已移出"})
+        self.assertEqual([w["code"] for w in ledger.watchlist_rows()], ["000001", "603078", "600000"])
+
+    def test_advice_rows_always_lists_manual_cands(self):
+        from fw.engine import core_value as cv
+        out = {"stocks": {"603078": {"code": "603078", "name": "江化微", "zone": "na", "screen_ok": False,
+                                     "screen_why": ["PE 偏高"], "policy_pts": 0},
+                          "600000": {"code": "600000", "name": "浦发银行", "zone": "hold", "screen_ok": True, "policy_pts": 0}},
+               "sleeves": {}}
+        self.assertEqual(cv.advice_rows(out), [])
+        rows = cv.advice_rows(out, {"603078"})
+        self.assertEqual([(r["code"], r["who"], r["manual"]) for r in rows], [("603078", "候选", True)])
+        self.assertTrue(rows[0]["advice"].startswith("不碰：未过筛选"))
 
     def test_import_files_idempotent(self):
         from fw.store import ledger

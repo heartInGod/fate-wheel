@@ -44,6 +44,7 @@ COMMANDS = {
     "web":       ("fw.daemon", "同 daemon：前台运行后台本体（控制台 + 调度；只监听 127.0.0.1）"),
     "store":     ("fw.cli", "SQLite 台账：status / holding / account set / op add / reconcile / import / export-csv / backup"),
     "ctl":       ("fw.cli", "运维：status / run <作业> / pause / resume / llm / decisions"),
+    "cand":      ("fw.cli", "手工候选名单（总是显示在控制台候选区）：list / add 代码... / rm 代码..."),
     "step":      ("fw.cli", "单步排障：overnight / archives / main / compute / gate / context / research / decide / intraday / review"),
     "record-op": ("fw.tools.record_op", "记一笔实际成交（写 fw.db）"),
     "thesis":    ("fw.tools.thesis_cli", "维护持仓定位与前提（thesis.json）"),

@@ -167,6 +167,16 @@ table.hold tr.grp-row.s-core td{box-shadow:inset 3px 0 0 #3a63f3}table.hold tr.g
 .cf-sec{margin:4px 0 4px}.cf-h1,.cf-h2,.cf-h3{font-weight:600;color:var(--ink);margin:14px 0 4px;font-size:13.5px}
 .cf-sec .cf-sec{padding-left:12px;border-left:2px solid var(--line)}
 
+/* 股市追踪：手工候选名单 */
+.cand-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:4px 0 10px;padding:8px 10px;background:var(--soft);border-radius:8px;font-size:13px}
+.cand-box .hint{font-size:12px;color:var(--sub)}
+.cand-box .chips{display:inline-flex;flex-wrap:wrap;gap:6px}
+.cand-box .chip{display:inline-flex;align-items:center;gap:4px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:1px 4px 1px 10px}
+.cand-box .chip .code{margin:0}
+.cand-box .chip button{border:0;background:none;cursor:pointer;color:var(--sub);padding:0 4px;font-size:12px}.cand-box .chip button:hover{color:#b42318}
+.cand-box .cand-add{display:inline-flex;gap:6px}
+.cand-box input{padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+
 /* 股市追踪：右侧抽屉 */
 body.noscroll{overflow:hidden}
 .hold tr.sel{background:var(--accent-soft)}

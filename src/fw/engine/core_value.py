@@ -590,6 +590,8 @@ def review(params, dry=False):
     held_stocks = [c for c, p in pos.items() if is_stock(c, p)]
     held_etfs = [c for c in pos if fees.kind_of(c) == "etf"]
     cands = [c for c in watch_codes() if c not in pos]
+    from fw import cands as MC
+    manual = MC.codes()
     codes = held_stocks + cands
     errors = []
     quotes = {}
@@ -629,7 +631,8 @@ def review(params, dry=False):
         ok, why, m = screen(q, fin, fc, ecfg)
         v = valuation(price, fc, peh, ecfg)
         r = {"code": c, "name": p.get("name") or q.get("name"), "price": price, "screen_ok": ok, "screen_why": why,
-             **m, **v, "held": c in pos, "shares": p.get("shares", 0), "available": p.get("available", 0),
+             **m, **v, "held": c in pos, "manual": c in manual and c not in pos,
+             "shares": p.get("shares", 0), "available": p.get("available", 0),
              "value": p.get("value", 0), "cost": p.get("cost"),
              "industry_tier": tier, "industry_score": (hv or {}).get("score"), "industry_rank": (hv or {}).get("rank"),
              "industry_score_base": (hv or {}).get("score_base"), "policy_pts": (hv or {}).get("policy_pts") or 0,
@@ -823,13 +826,16 @@ def advice(r, out):
     return base + ("｜" + "；".join(tail) if tail else "")
 
 
-def advice_rows(out):
-    """个股建议总表：全部持仓（含 ETF、港股）+ 买入区 / 政策分 ≠ 0 / 档位因政策变化的自选股。"""
+def advice_rows(out, manual=None):
+    """个股建议总表：全部持仓（含 ETF、港股）+ 买入区 / 政策分 ≠ 0 / 档位因政策变化的自选股 + 手工候选名单（fw cand，总是列出）。
+    manual：手工候选代码集合；不给时用复查时记下的 stocks[*].manual（控制台传当前名单，名单改动不用等下次复查）。"""
     st_, pol = out["stocks"], out.get("policy") or {}
+    manual = set(manual) if manual is not None else {c for c, r in st_.items() if r.get("manual")}
     pind, pst, etfi = pol.get("industries") or {}, pol.get("stocks") or {}, pol.get("etf_industry") or {}
     rows = []
     for c, r in st_.items():
-        keep = r.get("held") or r.get("zone") == "buy" or (r.get("policy_pts") or 0) != 0 or _tier_up(r) or _tier_down(r)
+        mine = c in manual and not r.get("held")
+        keep = r.get("held") or mine or r.get("zone") == "buy" or (r.get("policy_pts") or 0) != 0 or _tier_up(r) or _tier_down(r)
         if not keep:
             continue
         who = ("持仓-长线" if r.get("sleeve") == "core" else "持仓-交易") if r.get("held") else "候选"
@@ -850,7 +856,8 @@ def advice_rows(out):
         rows.append({"code": c, "name": r.get("name"), "who": who, "industry": ind, "heat": heat, "tier": tier,
                      "price": r.get("price"), "target": r.get("target"), "upside": r.get("upside_pct"),
                      "zone": ZONE_NAME.get(r.get("zone"), r.get("zone")), "action": r.get("action") or "无",
-                     "policy": why or "-", "advice": advice(r, out), "_o": (0 if r.get("held") else 1, -(r.get("policy_pts") or 0))})
+                     "policy": why or "-", "advice": advice(r, out), "manual": mine,
+                     "_o": (0 if r.get("held") else 1, -(r.get("policy_pts") or 0))})
     for c, v in (out.get("sleeves") or {}).items():   # 港股等不在 stocks 里的持仓
         if c not in st_:
             rows.append({"code": c, "name": v.get("name"), "who": "持仓-" + ("长线" if v["sleeve"] == "core" else "交易"),

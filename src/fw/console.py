@@ -313,7 +313,8 @@ def load_cands(core, watch, klines):
             snap["tech"] = w["tech"]
         key = archive.file_key(c)
         out.append({"code": c, "name": r.get("name") or w.get("name"), "key": key, "tencent": normalize(c)["tencent"],
-                    "cand": True, "type": "自选 · 候选区", "currency": "CNY", "shares": None, "available": None,
+                    "cand": True, "manual": bool(r.get("manual")), "pending": bool(r.get("pending")),
+                    "type": "自选 · 候选区" + ("（手工）" if r.get("manual") else ""), "currency": "CNY", "shares": None, "available": None,
                     "cost": None, "stance": w.get("focus") or "", "source": w.get("source"), "added": w.get("added"),
                     "industry": w.get("industry") or r.get("industry"), "snap": snap or None, "premium": None,
                     "profile_md": _read(os.path.join(archive.PROFILE_DIR, f"{key}.md")),
@@ -370,8 +371,20 @@ def load_core():
     except (OSError, ValueError):
         return None
     try:
+        from fw import cands as MC
         from fw.engine import core_value as cv
-        rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in cv.advice_rows(core)]
+        manual = MC.rows()
+        mset = {w["code"] for w in manual}
+        rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in cv.advice_rows(core, mset)]
+        # 名单里上次复查之后才加入的：先列出来，估值和长线条件等下次复查
+        seen = {re.sub(r"\D", "", r["code"]) for r in rows}
+        held_now = {re.sub(r"\D", "", h["code"]) for h in holdings()}
+        for w in manual:
+            if w["code"] not in seen and w["code"] not in held_now:
+                rows.append({"code": w["code"], "name": w["name"], "who": "候选", "manual": True, "pending": True,
+                             "industry": w["industry"] or "-", "heat": "-", "tier": "-", "price": None, "target": None,
+                             "upside": None, "zone": "待复查", "action": "无", "policy": "-",
+                             "advice": f"待复查：{w['added']} 手工加入，下次长线复查后给出估值与长线条件检查"})
         etfi = (core.get("policy") or {}).get("etf_industry") or {}
         for r in rows:   # 数值字段：排序 / 筛选 / 实时重算空间用
             s = (core.get("stocks") or {}).get(r["code"]) or {}
@@ -391,7 +404,9 @@ def load_core():
     for r in rows:
         if r.get("who") == "候选" and r["code"] not in detail:
             try:
-                detail[r["code"]] = cand_detail(core, r["code"], r)
+                detail[r["code"]] = ({"sleeve": None, "group": "cand", "group_label": "候选", "type": "A 股个股",
+                                      "why": r["advice"], "checks": [], "review": [], "manual": True, "pending": True}
+                                     if r.get("pending") else dict(cand_detail(core, r["code"], r), manual=bool(r.get("manual"))))
             except Exception as e:  # noqa: BLE001
                 core.setdefault("errors", []).append(f"候选 {r['code']} 明细生成失败：{e}")
     pol = core.get("policy") or {}

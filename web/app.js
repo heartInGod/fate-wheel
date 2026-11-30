@@ -416,7 +416,7 @@ function detailHtml(s,w){
     const kv=(l,v)=>v!=null&&v!==''?`<div class="stat"><div class="l">${l}</div><div class="v" style="font-size:14px">${v}</div></div>`:'';
     return `<div class="card"><h3>分类与归属 <span class="hint">来自 core_auto.json（${esc(((D.core&&(D.core.generated_at||D.core.asof))||'').slice(0,16))} 复查）</span></h3>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small muted">类型</span><b>${esc(dt.type||'-')}</b><span class="small muted" style="margin-left:12px">归属</span>${grpTag(sg)}${dt.tier?`<span class="small muted" style="margin-left:12px">行业景气</span><span class="tag">${esc(dt.tier)}</span>`:''}</div>
-      <div class="why-box">${sg==='trade'?tradeWhy(s,dt):sg==='cand'?`<b>为什么在候选区：</b>${esc(dt.why||'-')}<div class="small muted" style="margin-top:4px">候选区 = 自选股里通过长线准入条件、且处于买入区（或有政策分 / 景气档位变化）的股票；长线仓有空位或轮换时从这里挑。${s.source?`来源：${esc(s.source)}${s.added?`（${esc(s.added)} 加入）`:''}`:''}</div>`:`<b>为什么归到「${GL[sg]}」：</b>${esc(dt.why||'-')}`}${sg==='watch'?'<div class="small muted" style="margin-top:4px">待观察 = 仍在长线仓，但本次复查未通过长线条件或触发了逻辑复查，下次复查决定去留。</div>':''}${dt.industry_note?`<div class="small muted" style="margin-top:6px">行业：${esc(dt.industry_note)}</div>`:''}</div>
+      <div class="why-box">${sg==='trade'?tradeWhy(s,dt):sg==='cand'?`<b>为什么在候选区：</b>${esc(dt.why||'-')}<div class="small muted" style="margin-top:4px">${s.manual?'这只在你的<b>手工候选名单</b>里（fw cand / 股市追踪页上方「手工候选名单」维护），不论是否通过长线条件都显示在候选区；系统只在通过长线条件且进入买入区时才给买入建议，没通过的条件见下方长线条件逐项检查。':'候选区 = 自选股里通过长线准入条件、且处于买入区（或有政策分 / 景气档位变化）的股票；长线仓有空位或轮换时从这里挑。'}${s.source?`来源：${esc(s.source==='manual'?'手工加入':s.source)}${s.added?`（${esc(s.added)} 加入）`:''}`:''}</div>`:`<b>为什么归到「${GL[sg]}」：</b>${esc(dt.why||'-')}`}${sg==='watch'?'<div class="small muted" style="margin-top:4px">待观察 = 仍在长线仓，但本次复查未通过长线条件或触发了逻辑复查，下次复查决定去留。</div>':''}${dt.industry_note?`<div class="small muted" style="margin-top:6px">行业：${esc(dt.industry_note)}</div>`:''}</div>
       ${(dt.review||[]).map(r=>`<div class="rv">⚠ ${esc(r)}</div>`).join('')}
       <div class="grid two" style="margin-top:12px;align-items:start"><div>${nAll?`<div class="small muted" style="margin-bottom:4px">${sg==='trade'?'为什么没进长线 · ':''}长线准入条件 · 通过 ${nPass}/${nAll}${dt.screen_ok?' <span class="tag ok">全部满足</span>':''}</div><table class="chk"><tbody>${ck}</tbody></table>`:`<div class="small muted">为什么没进长线：${esc(dt.why||'不适用长线准入条件')}（港股 / 非个股固定归交易仓）</div>`}</div>
       <div><div class="stats" style="grid-template-columns:repeat(2,1fr)">${kv('估值分区',esc(ZN[dt.zone]||dt.zone||'-'))}${kv('目标价',isNum(dt.target)?fx(dt.target,d):'-')}${kv('距目标空间',isNum(dt.upside_pct)?`<span class="${cls(dt.upside_pct)}">${pct(dt.upside_pct,1)}</span>`:'-')}${kv('系统动作',esc(dt.action||'无'))}</div>
@@ -541,7 +541,7 @@ const SL={core:{name:'长线仓',horizon:'6–12 个月分批兑现',color:'#3a6
 const grpTag=(g,cl='')=>`<span class="tag g-${g} ${cl}">${GL[g]||g}</span>`;
 function grpBar(cur,attr){const L=attr==='sf'?allS:stocks,n={all:L.length,core:0,trade:0,watch:0,cand:0};L.forEach(s=>n[grpOf(s)]++);
   const opts=[['all','全部'],['core','长线'],['trade','交易'],['watch','待观察']].concat(attr==='sf'&&cands.length?[['cand','候选']]:[]);
-  return `<div class="fbar">${opts.map(([k,l])=>`<button class="btn ${cur===k?'on':''}" data-${attr}="${k}" title="${k==='watch'?'长线仓里归属待定：触发逻辑复查，或本次没过长线条件、只因上次已归长线仓留着':k==='cand'?'候选区：未持有、通过长线条件且在买入区（或有政策分 / 档位变化）的自选股':''}">${l}<span class="n">${n[k]}</span></button>`).join('')}</div>`}
+  return `<div class="fbar">${opts.map(([k,l])=>`<button class="btn ${cur===k?'on':''}" data-${attr}="${k}" title="${k==='watch'?'长线仓里归属待定：触发逻辑复查，或本次没过长线条件、只因上次已归长线仓留着':k==='cand'?'候选区：未持有、通过长线条件且在买入区（或有政策分 / 档位变化）的自选股，以及手工候选名单里的股票':''}">${l}<span class="n">${n[k]}</span></button>`).join('')}</div>`}
 /* 交易仓：为什么适合短期持有 / 做T（用实时价 + 快照技术位 + ATR + 复查估值景气拼出来） */
 function tradeWhy(s,dt){
   const q=quoteOf(s),t=(s.snap&&s.snap.tech)||{},px=q.price,mv=dt.min_move_pct||3,hd=dt.hold_days||5,out=[];
@@ -598,7 +598,33 @@ function trackRow(it){
   return {s,w,g,q,cr,sg,name:s.name,pct:q.pct,ma20:rel(t.ma20),h20:rel(t.high20),l20:rel(t.low20),up,pp:cr?cr.pp:null,
     sig:sg?sg.date+(sg.time||''):'',note:(w&&w.focus)||s.stance||''}}
 const TFL={all:['全部',()=>true],core:['长线',r=>r.g==='core'],trade:['交易',r=>r.g==='trade'],watch:['待观察',r=>r.g==='watch'],
-  self:['自选',r=>r.g==='cand'||r.g==='self'],buy:['建议买入',r=>r.cr&&/^(买入|补仓)/.test(r.cr.advice)],policy:['政策相关',r=>!!r.pp]};
+  cand:['候选',r=>r.g==='cand'],self:['自选',r=>r.g==='cand'||r.g==='self'],buy:['建议买入',r=>r.cr&&/^(买入|补仓)/.test(r.cr.advice)],policy:['政策相关',r=>!!r.pp]};
+/* 手工候选名单（fw cand / POST /api/cands）：用户维护，总是显示在候选区；写请求带 X-FW-Console 头 */
+async function apiWrite(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-FW-Console':'1'},body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){j={error:'HTTP '+r.status}}
+  if(!r.ok)throw new Error(j.error||'HTTP '+r.status);return j}
+const manualList=()=>(D.watch||[]).filter(w=>w.source==='manual');
+function candBox(){
+  const L=manualList();
+  return `<div class="cand-box"><b>手工候选名单</b><span class="hint">你维护的股票总是显示在候选区；系统只在通过长线条件且进入买入区时给买入建议</span>
+    <span class="chips">${L.map(w=>`<span class="chip"><a href="#track/${esc(w.code)}">${esc(w.name||w.code)}</a><span class="code">${esc(w.code)}</span><button title="移出手工候选名单" data-cand-rm="${esc(w.code)}">✕</button></span>`).join('')||'<span class="muted small">（空）</span>'}</span>
+    <span class="cand-add"><input id="candCode" placeholder="股票代码，多只用逗号或空格分隔" size="26"><button class="btn" id="candAdd">加入</button></span>
+    <span class="small" id="candMsg"></span></div>`}
+async function candAfter(msg,bad){
+  try{await fetchSections(['portfolio','watch','core']);applyPortfolio()}catch(e){}
+  render(true);const m=$('#candMsg');if(m){m.textContent=msg;m.className='small '+(bad?'down':'muted')}}
+function bindCandBox(){
+  const inp=$('#candCode'),btn=$('#candAdd');if(!inp)return;
+  const add=async()=>{const v=inp.value.trim();if(!v)return;btn.disabled=true;$('#candMsg').textContent='核对代码中…';
+    try{const r=await apiWrite('/api/cands',{codes:v.split(/[\s,，、]+/).filter(Boolean)});
+      const names=(r.added||[]).map(w=>`${w.name} ${w.code}`).join('、');
+      await candAfter(`已加入：${names}${(r.held||[]).length?`（${r.held.join('、')} 已持仓，不显示在候选区）`:''}。估值和长线条件在下次长线复查后出现。`)}
+    catch(e){btn.disabled=false;const m=$('#candMsg');m.textContent=e.message;m.className='small down'}};
+  btn.onclick=add;inp.onkeydown=e=>{if(e.key==='Enter')add()};
+  document.querySelectorAll('[data-cand-rm]').forEach(b=>b.onclick=async e=>{e.stopPropagation();const c=b.dataset.candRm;
+    if(!confirm(`把 ${c} 移出手工候选名单？`))return;
+    try{await apiWrite('/api/cands/remove',{codes:[c]});await candAfter(`已移出 ${c}`)}catch(err){alert('移出失败：'+err.message)}})}
 function feedHtml(items){
   const since=new Date(Date.now()-30*864e5).toISOString().slice(0,10),ev=[];
   items.forEach(({s,w})=>{
@@ -646,7 +672,7 @@ function trackView(code){
   const fbar=`<div class="fbar">${Object.entries(TFL).map(([k,[l,f]])=>`<button class="btn ${TF.f===k?'on':''}" data-tf="${k}">${l}<span class="n">${all.filter(f).length}</span></button>`).join('')}</div>`;
   const C=D.core||{},asof=(C.generated_at||C.asof||'').slice(0,16);
   const body=rows.length?rows.map(r=>{const {s,q,cr,sg}=r,d=priceDigits(s),a=cr?advParts(cr.advice):null,newAnn=r.w&&r.w.snap&&(r.w.snap.announcements_new||[]).length;
-    return `<tr data-code="${esc(s.code)}" class="${ckey(s.code)===ckey(code)?'sel':''}"><td class="l name"><b>${esc(s.name)}</b>${grpTag(r.g)}${thTags(s.thesis)}<span class="code">${esc(s.key||s.code)}${s.industry?' · '+esc(s.industry):''}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
+    return `<tr data-code="${esc(s.code)}" class="${ckey(s.code)===ckey(code)?'sel':''}"><td class="l name"><b>${esc(s.name)}</b>${grpTag(r.g)}${s.manual?'<span class="tag warn" title="手工候选名单（fw cand）">手工</span>':''}${thTags(s.thesis)}<span class="code">${esc(s.key||s.code)}${s.industry?' · '+esc(s.industry):''}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
       <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td>
       <td class="num ${cls(r.ma20)}">${pct(r.ma20,1)}</td><td class="num ${cls(r.h20)}">${pct(r.h20,1)}</td><td class="num ${cls(r.l20)}">${pct(r.l20,1)}</td>
       <td class="l small">${esc(cr&&cr.zone||'-')}</td><td class="num">${cr&&isNum(cr.target)?fx(cr.target,d):'-'}</td><td class="num ${cls(r.up)}">${pct(r.up,1)}</td>
@@ -655,7 +681,7 @@ function trackView(code){
       <td class="l small">${sg?`${esc(sg.date.slice(4,6)+'-'+sg.date.slice(6))} ${esc(sg.time||'')} ${esc(sg.label)} ${decTag(sg)}`:'<span class="muted">-</span>'}</td>
       <td class="l">${r.note?`<div class="stance pop" data-full="${esc(r.note)}" title="点击查看全文">${esc(r.note)}</div>`:'<span class="muted">-</span>'}</td></tr>`}).join('')
     :`<tr><td colspan="13" class="empty">没有「${esc(TFL[TF.f][0])}」标的</td></tr>`;
-  let h=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>股市追踪 <span class="hint">持仓 ${stocks.length} + 自选 ${(D.watch||[]).length}，共 ${all.length} 只 · 分区 / 目标价 / 建议来自长线复查${asof?'（'+esc(asof)+'）':''}，空间按实时价重算 · 自选只找买点 · 点行在右侧看详情</span></h3>${fbar}</div>
+  let h=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>股市追踪 <span class="hint">持仓 ${stocks.length} + 自选 ${(D.watch||[]).length}，共 ${all.length} 只 · 分区 / 目标价 / 建议来自长线复查${asof?'（'+esc(asof)+'）':''}，空间按实时价重算 · 自选只找买点 · 点行在右侧看详情</span></h3>${fbar}${candBox()}</div>
     <div class="tbl-wrap"><table class="hold"><thead><tr>${th('name','名称','l')}<th>现价</th>${th('pct','涨跌幅')}${th('ma20','距MA20')}${th('h20','距20日高')}${th('l20','距20日低')}<th class="l">分区</th><th>目标价</th>${th('up','空间')}${th('pp','政策分')}<th class="l">建议</th>${th('sig','最近信号','l')}<th class="l">要点 / 定位</th></tr></thead><tbody>${body}</tbody></table></div></div>
     <div class="card section"><h3>近期动态 <span class="hint">自选信号（近 10 天）+ 全部标的公告（近 30 天），按时间倒序</span></h3><div style="max-height:520px;overflow:auto">${feedHtml(items)}</div></div>
     ${policyHtml()}`;
@@ -671,6 +697,7 @@ function trackView(code){
   document.querySelectorAll('th[data-tsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.tsort;if(TF.k===k)TF.asc=!TF.asc;else{TF.k=k;TF.asc=k==='name'}render(true)});
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/'+el.dataset.code});
   bindPop();
+  bindCandBox();
   if(it){const dr=$('#drawer');dr.scrollTop=top;
     $('#dmask').onclick=()=>{location.hash='#track'};$('#dclose').onclick=()=>{location.hash='#track'};
     dr.querySelectorAll('[data-dnav]').forEach(b=>b.onclick=()=>{const i=TF.order.findIndex(c=>ckey(c)===ckey(code))+(+b.dataset.dnav);if(TF.order[i])location.hash='#track/'+TF.order[i]});
