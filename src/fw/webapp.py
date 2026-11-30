@@ -111,6 +111,18 @@ def _v_universe(doc, _tmp):
     slots = sel.get("sleeve_slots") or {}
     if sum(int(v) for v in slots.values()) != sel["watch_size"]:
         raise ValueError(f"selection.sleeve_slots 之和应等于 watch_size（{sel['watch_size']}）")
+    from fw import selection_themes as TH
+    th = doc.get("themes") or {}
+    if "only_themed" in th and not isinstance(th["only_themed"], bool):
+        raise ValueError("themes.only_themed 应为 true / false")
+    for k, v in th.items():
+        if k == "only_themed":
+            continue
+        if k not in TH.DEFAULTS:
+            raise ValueError(f"themes 里没有 {k}（可用：{'、'.join(x for x in TH.DEFAULTS if x != 'only_themed')}）")
+        bad = [f"{k}.{kk}" for kk, vv in (v or {}).items() if kk not in TH.DEFAULTS[k] or C.to_float(vv) is None]
+        if bad:
+            raise ValueError(f"themes 参数名或数值不对：{'、'.join(bad)}")
 
 
 def _v_registry(_doc, tmp):

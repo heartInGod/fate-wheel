@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from fw import common as C
 from fw import selection as SEL
+from fw import selection_themes as TH
 from fw.agent import output as OUT
 from fw.agent.tasks import _client, _limits, _llm_rec, build_system, transcript_path
 from fw.llm import config as LC
@@ -38,15 +39,16 @@ class SelectionFailed(RuntimeError):
     pass
 
 
-def _shared_md(trade_date, select_date, sleeves, sector, n_total) -> str:
+def _shared_md(trade_date, select_date, sleeves, sector, n_total, theme_ctx=None) -> str:
     from fw.daily import DailyPack
     reg = DailyPack(trade_date).read("compute/regime.json") or {}
     mr = reg.get("market_regime") or {}
     top = sorted(sector.get("rank", {}).items(), key=lambda x: x[1])[:10]
     L = [f"# 周度选股（选股日 {select_date}，业务日期 {trade_date}，候选 {n_total} 只）", "",
          "## 市场", f"- 市场宽度：{mr.get('label') or '接口不可用'}；" + "；".join((mr.get("evidence") or [])[:3]),
-         "- 本周行业中位涨幅前 10：" + "、".join(f"{k}({sector['median'].get(k)}%)" for k, _ in top), "",
-         "## 两仓额度（1:1）"]
+         "- 本周行业中位涨幅前 10：" + "、".join(f"{k}({sector['median'].get(k)}%)" for k, _ in top), ""]
+    L += TH.context_md(theme_ctx)
+    L.append("## 两仓额度（1:1）")
     for k in ("core", "trade"):
         s = sleeves.get(k) or {}
         L.append(f"- [sleeve.{k}] {SLEEVE_NAME[k]}：预算 {s.get('budget_yuan')} 元，市值 {s.get('value_yuan')}，余额 {s.get('room_yuan')}")
@@ -56,6 +58,9 @@ def _shared_md(trade_date, select_date, sleeves, sector, n_total) -> str:
 def _rules_md(c) -> str:
     sel = c.get("selection") or {}
     return ("\n## 规则\n"
+            "- 选股思路看近 3–6 个月的变化，四类线索：强势行业里的优质股、超跌的优质股、可能出现新情绪的股票（低位放量启动）、"
+            "可能有新利好政策的股票；候选的「线索」是系统按规则打的标签，只是入口，值不值得选由你判断\n"
+            f"- 观察池尽量覆盖四类线索（候选足够时每类至少 {sel.get('min_per_theme', 2)} 只），不要只靠一类；不以外部名单（如社保持仓）为来源\n"
             f"- 观察池共 {sel.get('watch_size', 20)} 只，长线 / 短线默认各 {(sel.get('sleeve_slots') or {}).get('core', 10)} 只（资金 1:1），每仓至少 {sel.get('min_per_sleeve', 5)} 只\n"
             "- 短线仓 trade：3 个月内兑现（horizon_months ≤ 3），低位启动、放量、资金转向、板块启动；位置过滤是前提，高位追涨是反面样本\n"
             "- 长线仓 core：6–12 个月兑现（horizon_months 6–12），要有持续驱动（行业景气、业绩、政策、订单）并能给出目标区间\n"
@@ -218,7 +223,8 @@ def final(client, trade_date, shared, c, vs: dict, sig, positions, run_id, llm_r
     L.append(f"\n## 逐只结论（select {sum(sel_n.values())} 只：长线 {sel_n['core']} / 短线 {sel_n['trade']}；watch {len(pool) - sum(sel_n.values())} 只）")
     for k, v in sorted(pool.items(), key=lambda kv: (kv[1]["decision"] != "select", kv[1].get("sleeve") or "", kv[0])):
         cc = sig["cards"].get(k) or {}
-        L.append(f"- {cc.get('name') or v.get('name')} {k}｜{cc.get('industry') or '-'}｜{v['decision']} {SLEEVE_NAME.get(v.get('sleeve'), '-')}"
+        th = "、".join(TH.THEMES[t] for t in cc.get("themes") or []) or "无"
+        L.append(f"- {cc.get('name') or v.get('name')} {k}｜{cc.get('industry') or '-'}｜线索 {th}｜{v['decision']} {SLEEVE_NAME.get(v.get('sleeve'), '-')}"
                  f" {v.get('horizon_months') or '-'} 个月 预期 {v.get('expected_return_pct')}%｜区间 {v.get('entry_zone')}｜置信 {v.get('confidence')}"
                  f"｜{v['reason']}" + (f"｜风险：{'；'.join(v['risk_flags'])}" if v.get("risk_flags") else ""))
     md = "\n".join(L) + f"\n\n## 要求\n- 两仓合计定 {want} 只（core 与 trade 各自按优先级排序），每仓至少 {min(mn, want // 2)} 只（候选不足时尽量）\n"
@@ -291,7 +297,7 @@ def run_selection(select_date, trade_date, *, run_id, job_run_id=None, client=No
     slots = sel.get("sleeve_slots") or {"core": 10, "trade": 10}
     pos_cap = ((params.get("auto") or {}).get("sizing") or {}).get("position_cap", 0.2) * (ta or 0)
     caps = {s: min(pos_cap, (sleeves.get(s) or {}).get("budget_yuan") or 0) for s in ("core", "trade")}
-    shared = _shared_md(trade_date, select_date, sleeves, sig["sector"], len(sig["cards"]))
+    shared = _shared_md(trade_date, select_date, sleeves, sig["sector"], len(sig["cards"]), sig.get("theme_ctx"))
     drill_v, watch_v = screen(factory, trade_date, select_date, sig, shared, c, run_id, llm_rows)
     dcodes = [v["code"] for v in drill_v]
     derr = SEL.drill(trade_date, dcodes, sig, uni) if dcodes else {}
@@ -322,6 +328,9 @@ def run_selection(select_date, trade_date, *, run_id, job_run_id=None, client=No
             "universe": {"source": uni["source"], "stale": uni["stale"], "count": uni["count"], "screened": len(uni["rows"]),
                          "kline": sig["kline"]},
             "candidates": len(sig["cards"]), "drilled": len(dcodes),
+            "themes": {"counts": (sig.get("theme_ctx") or {}).get("counts"),
+                       "strong_industries": ((sig.get("theme_ctx") or {}).get("trends") or {}).get("strong"),
+                       "errors": (sig.get("theme_ctx") or {}).get("errors")},
             "verdicts": [{"code": k, **v} for k, v in vs.items()],
             "selected": picks, "removed": removed,
             "kept_out": [{"code": v["code"], "reason": v["reason"]} for v in watch_v][:200],
@@ -363,6 +372,11 @@ def _log_md(select_date, hist, fin) -> str:
     L = [f"\n## 周度选股（{select_date}，业务日期 {hist['trade_date']}）", "",
          f"- 候选池：{hist['universe']['source']}{'（旧快照）' if hist['universe']['stale'] else ''}，全市场 {hist['universe']['count']} 只 → 过滤后 {hist['candidates']} 只 → 下钻 {hist['drilled']} 只",
          f"- 结论：{fin.get('summary') or '-'}"]
+    th = hist.get("themes") or {}
+    if th.get("counts"):
+        L.insert(-1, "- 选股线索命中：" + "，".join(f"{TH.THEMES[k]} {th['counts'].get(k, 0)}" for k in TH.THEMES)
+                 + f"；强势行业：{'、'.join(th.get('strong_industries') or []) or '无'}"
+                 + (f"；数据缺口：{'；'.join(th['errors'])}" if th.get("errors") else ""))
     for s in ("core", "trade"):
         L.append(f"- {SLEEVE_NAME[s]}：" + "；".join(f"{p['rank']}. {p['name']} {p['code']}（{p['verdict'].get('horizon_months')}个月，预期 {p['verdict'].get('expected_return_pct')}%）{p['reason'][:60]}"
                                                 for p in hist["selected"] if p["sleeve"] == s))
