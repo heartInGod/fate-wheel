@@ -18,7 +18,7 @@
 数据源 ─► 采集 ─► 当日数据包 ─► 计算 ─► 数据门 ─► 上下文包 ─► LLM 决策循环 ─► 校验器 ─► 落库 / 日志 / 通知
 fw.sources  fw.collectors  data/daily   fw.compute         fw.agent.context  fw.llm.loop   fw.agent.validator
                                          └ fw.engine（规则引擎、估值、组合风险）       ▲ 只读函数按需取数
-编排：单进程后台 fw-daemon（APScheduler + 进程内 Runner + 控制台网页，systemd 常驻）   存储：SQLite data/fw.db + 文件
+编排：单进程后台 fw-daemon（APScheduler + 进程内 Runner + 控制台网页，systemd 常驻）   存储：SQLite ~/db/fate-wheel/fw.db + 文件
 ```
 
 - **系统只算事实、状态、上限和证据**：每只标的的 `max_buy_qty` / `max_sell_qty`、触发器、风险标记都由 Python 算好；旧规则引擎的结论作为 `system_lean` 供模型对照。

@@ -52,7 +52,8 @@ def build_system(task, trade_date, slot, runner, stage=None) -> str:
 
 
 def transcript_path(trade_date, run_id, suffix="") -> str:
-    return os.path.join(C.ROOT, "logs", C.norm_date(trade_date), "llm", f"{run_id}{suffix}.json")
+    from fw.util import logroll
+    return os.path.join(logroll.SYS_LOGS, C.norm_date(trade_date), "llm", f"{run_id}{suffix}.json")
 
 
 def _daily_budget_check(trade_date):

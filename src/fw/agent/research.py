@@ -140,7 +140,8 @@ def run_one(q, trade_date, cfg, runner=None) -> dict:
     """runner(cmd, cwd, timeout) -> (returncode, stdout_lines)；测试时注入。"""
     work = tempfile.mkdtemp(prefix=f"fw_research_{C.compact_date(trade_date)}_")
     # 诊断目录：本问题的落盘目录（stream/stderr）；mcode 的 --diagnostics-dir 要求是不存在的新目录，每次尝试单独给一个子目录
-    diag = os.path.join(C.ROOT, "logs", C.norm_date(trade_date), "research", f"{q['id']}-{C.now().strftime('%H%M%S')}")
+    from fw.util import logroll
+    diag = os.path.join(logroll.SYS_LOGS, C.norm_date(trade_date), "research", f"{q['id']}-{C.now().strftime('%H%M%S')}")
     os.makedirs(diag, exist_ok=True)
     schema_path = os.path.join(work, "schema.json")
     sys_path = os.path.join(work, "sysprompt.md")

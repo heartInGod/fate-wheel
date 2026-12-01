@@ -2,7 +2,7 @@
 
 散落在项目根目录的数据文件按「内容性质」归档到 data/ 下的不同子目录：
 
-  data/fw.db        SQLite：持仓、账户、成交、自选股等台账（唯一真源，经 fw.store 读写，不在此登记）
+  ~/db/fate-wheel/fw.db  SQLite：持仓、账户、成交、自选股等台账（唯一真源，经 fw.store 读写，不在此登记）
   data/portfolio/   持仓定位与前提
       thesis.json
   data/config/      人维护的规则与策略配置

@@ -17,7 +17,8 @@ class TempEnv(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="fwtest_")
         cfg = {"mode": "shadow", "daily_dir": os.path.join(self.tmp, "daily"),
-               "shadow_dir": os.path.join(self.tmp, "shadow"), "db_path": os.path.join(self.tmp, "fw.db")}
+               "shadow_dir": os.path.join(self.tmp, "shadow"), "db_path": os.path.join(self.tmp, "fw.db"),
+               "log_dir": os.path.join(self.tmp, "logs")}
         self.cfg_path = os.path.join(self.tmp, "system.json")
         with open(self.cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f)

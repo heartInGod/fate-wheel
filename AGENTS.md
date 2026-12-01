@@ -8,7 +8,7 @@
 - 项目在 WSL：`/home/fox/projects/fate-wheel`；Windows 侧映射 `W:\home\fox\projects\fate-wheel`。
 - 命令一律用包装命令 `fw <子命令>`（= 项目 `.venv` 下的 `python main.py <子命令>`，由 `setup/install.sh` 安装到 `~/.local/bin/fw`）。服务启停与控制台：`fw start|stop|view`。
 - 后台是单进程 `fw-daemon`（systemd 服务；`src/fw/daemon.py`）：APScheduler 调度 + 作业执行 + 控制台网页 http://127.0.0.1:8765，
-  运行状态全部在 `data/fw.db`（`job_runs` / `job_steps` / `job_commands`）；看状态用 `fw ctl status`。控制台供人改配置、触发作业、暂停定时；Agent 改配置仍按下方「数据与文件约束」直接改文件。
+  运行状态全部在 `~/db/fate-wheel/fw.db`（`job_runs` / `job_steps` / `job_commands`）；看状态用 `fw ctl status`。控制台供人改配置、触发作业、暂停定时；Agent 改配置仍按下方「数据与文件约束」直接改文件。
 - 盘中（9:15–15:05）不要重启后台（`fw start`、`setup/install.sh --systemd`、systemctl restart 都算）：会中断正在运行的时点。
 - Windows 侧调用 WSL：`wsl.exe -e bash -lc '<命令>'`；开头的 `Failed to translate ...` 是噪音。复杂命令先写成脚本文件再执行。
 - 文件读写用相对工作目录的**相对路径**（`data/report/x.md`）；`W:\...` 绝对路径会被工具拒绝。
@@ -24,7 +24,8 @@
 
 ## 数据与文件约束
 
-- 台账（持仓、账户、成交、自选股）唯一真源是 `data/fw.db`（SQLite），不再有台账 CSV：只经 `fw record-op`、`fw store holding|account|op ...`、`fw cand add|rm`（手工候选名单）或代码里的 `fw.store.ledger` 写入，不要直接改库、不要新建 CSV 存服务端数据；`thesis.json` 只经 `fw thesis ...` 写。人要看表格用 `fw store export-csv` 导出只读副本。
+- 数据层与项目解耦：库在 `~/db/fate-wheel/fw.db`（`config/system.json` 的 `db_path`），技术日志在 `~/logs/fate-wheel/<YYYY-MM-DD>/`（`log_dir`），切分支、换 worktree 不影响；不要在项目里再建 `logs/` 或 `data/fw.db`。
+- 台账（持仓、账户、成交、自选股）唯一真源是 `fw.db`（SQLite），不再有台账 CSV：只经 `fw record-op`、`fw store holding|account|op ...`、`fw cand add|rm`（手工候选名单）或代码里的 `fw.store.ledger` 写入，不要直接改库、不要新建 CSV 存服务端数据；`thesis.json` 只经 `fw thesis ...` 写。人要看表格用 `fw store export-csv` 导出只读副本。
 - 人维护的规则参数：`data/config/*`（含 `rules_params.json`）——Agent 不改；`data/derived/rules_auto.json`、`core_auto.json` 由 `calibrate` / `core review` 生成，不手改。
 - 业务日志 `data/report/yyyyMMdd.md` **只追加**，不改已有内容。
 - 缺口指标不臆造：接口不可用时写明「接口不可用」，不要填猜测值。

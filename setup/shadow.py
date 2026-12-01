@@ -24,7 +24,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE = os.environ.get("FW_LIVE_ROOT", "/home/fox/projects/fate-wheel")
 CFG = os.path.join(ROOT, "data", "system.shadow.json")
 SHADOW_DB = os.path.join(ROOT, "data", "shadow", "fw.db")
-LIVE_DB = os.path.join(LIVE, "data", "fw.db")
+
+
+def _live_db() -> str:
+    """线上库位置：读线上 config/system.json 的 db_path（~ 展开；相对路径相对线上目录）。"""
+    try:
+        p = json.load(open(os.path.join(LIVE, "config", "system.json"), encoding="utf-8")).get("db_path")
+    except OSError:
+        p = None
+    p = os.path.expanduser(p or "~/db/fate-wheel/fw.db")
+    return p if os.path.isabs(p) else os.path.join(LIVE, p)
+
+
+LIVE_DB = _live_db()
 PORT = 8766
 
 LEDGER_TABLES = ("securities", "operations", "holdings", "holdings_history", "account_snapshots", "watchlist", "stances",
@@ -52,8 +64,9 @@ def init() -> int:
         sys.exit("shadow.py 必须在 worktree 里运行，不能在线上目录")
     os.makedirs(os.path.dirname(SHADOW_DB), exist_ok=True)
     if not os.path.exists(CFG):
-        cfg = {"_comment": "影子后台配置（P4）：mode=shadow 只记录不通知；库、数据包、业务日志都在 worktree 的 data/shadow/ 下",
-               "mode": "shadow", "db_path": "data/shadow/fw.db", "daily_dir": "data/shadow/daily", "shadow_dir": "data/shadow",
+        cfg = {"_comment": "影子后台配置（P4）：mode=shadow 只记录不通知；库、数据包、业务日志、技术日志都在 worktree 的 data/shadow/ 下（不与线上 ~/logs/fate-wheel 混写）",
+               "mode": "shadow", "db_path": "data/shadow/fw.db", "log_dir": "data/shadow/logs",
+               "daily_dir": "data/shadow/daily", "shadow_dir": "data/shadow",
                "web": {"host": "127.0.0.1", "port": PORT}, "daemon": {"threads": 6, "lookback_hours": 24, "poll_seconds": 1.0}}
         live_cfg = json.load(open(os.path.join(LIVE, "config", "system.json"), encoding="utf-8"))
         for k in ("decide_not_before", "research", "backup_keep_days"):
