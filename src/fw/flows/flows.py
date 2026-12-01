@@ -72,10 +72,13 @@ def build_context(task: str):
 
 
 def decide(task: str, slot_from_ctx: bool = True):
-    """主模型网络异常时的兜底在模型调用层完成（fw/llm/failover.py），步骤重试只处理其他故障。"""
+    """第 1 次用默认模型；重试（第 2 次尝试）时换备用模型。"""
     def fn(ctx, r) -> dict:
         from fw.agent import tasks
-        return tasks.decide(ctx.trade_date, task, ctx.slot if slot_from_ctx else None, run_id=ctx.run_id, late=ctx.late)
+        from fw.llm import config as LC
+        ref = "fallback" if ctx.attempt > 1 and LC.ready("fallback")[0] else None
+        return tasks.decide(ctx.trade_date, task, ctx.slot if slot_from_ctx else None, run_id=ctx.run_id, late=ctx.late,
+                            model_ref=ref)
     return fn
 
 

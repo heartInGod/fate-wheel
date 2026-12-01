@@ -22,8 +22,7 @@ from fw.agent import render as R
 from fw.agent import validator as V
 from fw.daily import DailyPack
 from fw.llm import config as LC
-from fw.llm import failover as FO
-from fw.llm.client import cost_usd, Completion
+from fw.llm.client import cost_usd, make_client, Completion
 from fw.llm.functions import FunctionRunner
 from fw.llm.loop import Limits, run_decision_loop
 
@@ -95,7 +94,8 @@ def _client(model_ref, client):
     ok, msg = LC.ready(tcfg_ref)
     if not ok:
         raise LLMNotConfigured(msg)
-    return FO.build(tcfg_ref), (lambda: FO.build(tcfg_ref))
+    mcfg = LC.model_cfg(tcfg_ref)
+    return make_client(mcfg), (lambda: make_client(mcfg))
 
 
 def _limits(tcfg, steps=None, seconds=None, revisions=3):
@@ -218,7 +218,7 @@ def _aggregate_md(ctx_doc, verdicts, missing, draft_vr, thesis_u, stance_u, anal
 
 # ================================================================ 入口
 
-def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, client=None,
+def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, client=None, model_ref=None,
            notify=True, research=None) -> dict:
     from fw.store import db, records
     trade_date = C.norm_date(trade_date)
@@ -228,7 +228,7 @@ def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, 
     if not ctx_md:
         raise RuntimeError(f"没有上下文包（{task} {slot or ''}），先运行 build_context")
     tcfg = LC.task_cfg(task)
-    client, factory = _client(tcfg["model_ref"], client)
+    client, factory = _client(model_ref or tcfg["model_ref"], client)
     limits = ctx_doc.get("limits") or {}
     evidence = set(ctx_doc.get("evidence_index") or [])
     thesis_items = (pack.read("compute/thesis_state.json") or {}).get("items") or {}

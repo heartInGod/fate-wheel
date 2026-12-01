@@ -362,17 +362,18 @@ class PremarketResumeTest(TempEnv):
             self.assertEqual(db.one(conn, "SELECT phase FROM job_runs WHERE run_id=?", (c.run_id,))["phase"], "prepare")
 
 
-class DecideStepTest(unittest.TestCase):
-    def test_retry_does_not_switch_model(self):
-        """模型兜底在调用层（fw/llm/failover.py）完成：步骤重试不再换模型。"""
+class DecideFallbackTest(unittest.TestCase):
+    def test_second_attempt_uses_fallback(self):
         from fw.agent import tasks
         from fw.flows import flows as F
-        with mock.patch.object(tasks, "decide", return_value={"ok": 1}) as dec:
+        from fw.llm import config as LC
+        with mock.patch.object(tasks, "decide", return_value={"ok": 1}) as dec, \
+             mock.patch.object(LC, "ready", return_value=(True, "")):
             fn = F.decide("intraday")
             fn(ctx(slot="10:15"), {})
             fn(ctx(slot="10:15", attempt=2), {})
-        self.assertEqual([k.args for k in dec.call_args_list], [("2026-11-27", "intraday", "10:15")] * 2)
-        self.assertTrue(all("model_ref" not in k.kwargs for k in dec.call_args_list))
+        self.assertEqual([k.kwargs["model_ref"] for k in dec.call_args_list], [None, "fallback"])
+        self.assertEqual(dec.call_args_list[0].args, ("2026-11-27", "intraday", "10:15"))
 
 
 if __name__ == "__main__":

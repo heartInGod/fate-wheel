@@ -18,19 +18,14 @@
 
 ```bash
 # 1) LLM 配置（只放在这个文件里，权限 600；不要写进项目）
-#    当前机器：主模型从 MiniMax Code 配置（custom_provider.mafia-anthropic）复制，claude-opus-5-5
-python3 setup/llm_from_mcode.py      # 只打印 Key 长度；MCode 里换 Key 后重新执行（只替换 FW_LLM_* 行，其余行保留）
-.venv/bin/python setup/llm_ping.py   # failover.chain 里的每个模型各发一次最小请求（也可指定：llm_ping.py fallback）
+#    当前机器：从 MiniMax Code 配置（custom_provider.mafia-anthropic）复制，默认 claude-opus-5-5、备用 claude-sonnet-5-5
+python3 setup/llm_from_mcode.py      # 只打印 Key 长度；MCode 里换 Key 后重新执行
+.venv/bin/python setup/llm_ping.py   # 默认 / 备用模型各发一次最小请求
 
 #    手工配置时的格式：
 #    FW_LLM_BASE_URL=...  FW_LLM_MODEL=...  FW_LLM_API_KEY=...
 #    FW_LLM_HEADERS=Name: value;Name2: value2     （可选；不要用 JSON：systemd 会剥掉双引号）
-
-# 1b) GPT 兜底（config/llm.json 的 fallback，provider=codex_sub；主模型网络异常时调用级自动切换，见 fw/llm/failover.py）
-#    用 ChatGPT 订阅登录态（不用 API Key），登录一次即可；凭据在 ~/.codex/auth.json，不要复制到别处
-HTTPS_PROXY=http://$(ip route show default | awk '{print $3}'):7897 codex login --device-auth   # codex 命令由 install.sh 链到 ~/.local/bin；按提示在浏览器输入设备码
-#    代理只给 codex 子进程用（不要设全局 HTTPS_PROXY，会把国内数据源也带上代理）；{wsl_host} 自动替换为 Windows 主机 IP：
-#    FW_CODEX_PROXY=http://{wsl_host}:7897      （Windows 代理需开「允许局域网连接」）
+#    FW_LLM_FALLBACK_PROVIDER / _BASE_URL / _MODEL / _KEY / _HEADERS   （可选，decide 第 2 次尝试时切换）
 
 # 2) 安装：环境、fw 命令、数据库迁移与导入对账、systemd 服务 fw-daemon（同时停用旧的 Prefect 三服务）
 bash setup/install.sh --systemd      # 需要 /etc/wsl.conf 里 [boot] systemd=true；盘中不要执行

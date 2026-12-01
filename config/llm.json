@@ -14,23 +14,16 @@
     "prompt_cache": true,
     "temperature": 0.2
   },
-  "_fallback_comment": "GPT 兜底（2026-11-30 用户决定替换原 openai_compat 备用）：openai-codex SDK 复用 ChatGPT 订阅登录态（codex_home/auth.json），不用 API Key。proxy 只注入 codex 子进程（FW_CODEX_PROXY，如 http://<Windows 主机>:7897）；model=null 用 codex 默认模型；max_concurrency 限制同时在跑的 GPT 调用；idle_s 空闲后关闭 app-server 进程。",
   "fallback": {
-    "provider": "codex_sub",
-    "codex_home": "~/.codex",
-    "proxy_env": "FW_CODEX_PROXY",
-    "model": null,
-    "effort": null,
-    "timeout_s": 240,
-    "max_retries": 1,
-    "max_concurrency": 2,
-    "idle_s": 600
-  },
-  "_failover_comment": "调用级兜底（fw/llm/failover.py）：chain[0] 出现网络类错误（网络 / 超时 / 429 / 5xx，重试 primary_max_retries 次后）当场换下一个；本轮决策循环不再切回。breaker：window_s 内失败 fails 次 → 熔断 cooldown_s，期间直接用后备，冷却后探测一次；熔断时写业务日志并发系统告警。",
-  "failover": {
-    "chain": ["default", "fallback"],
-    "primary_max_retries": 1,
-    "breaker": {"fails": 3, "window_s": 180, "cooldown_s": 300}
+    "provider_env": "FW_LLM_FALLBACK_PROVIDER",
+    "provider": "openai_compat",
+    "base_url_env": "FW_LLM_FALLBACK_BASE_URL",
+    "model_env": "FW_LLM_FALLBACK_MODEL",
+    "api_key_env": "FW_LLM_FALLBACK_KEY",
+    "headers_env": "FW_LLM_FALLBACK_HEADERS",
+    "timeout_s": 180,
+    "max_retries": 2,
+    "max_output_tokens": 8000
   },
   "_tasks_comment": "盘前 / 盘中分两步：verdict（逐股，verdict_batch 只一批、verdict_concurrency 并行）→ decision（全局聚合）。analyze_max：一次运行最多调用分析器次数。选股：select_screen 初筛 / select_verdict 下钻后逐只结论 / select_final 定稿。",
   "tasks": {
