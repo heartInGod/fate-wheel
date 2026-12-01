@@ -285,6 +285,10 @@ class MonitorStateTest(TempEnv):
         mon2 = M.Monitor()
         mon2.start_day(info)
         self.assertEqual(len(mon2.pending), 1)                       # 还没被分析带走 → 恢复为待处理
+        self.assertEqual(mon2.pending[0]["label"], M.LABELS["accumulation"])   # label 不入库，恢复时补回
+        ok, why = M.should_fire(at(30), cfg, mon2.pending, last_analysis_at=None, next_fixed=None,
+                                signal_runs=0, busy=False, paused=False)
+        self.assertEqual((ok, why), (True, f"测试股 {M.LABELS['accumulation']}"))   # 恢复的事件能直接拉起分析
         self.assertIn(("600000", "accumulation"), mon2.det.last_fire)  # 冷却也恢复，不会重放出重复事件
         self.assertEqual(len(mon2.det.hist["600000"]), len([x for x in range(47) if x >= 46 - M.KEEP_MIN]))
         out = M.evaluate(DAY)
