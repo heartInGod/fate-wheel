@@ -437,3 +437,27 @@ def replace_watchlist(conn, rows: list[dict]) -> int:
                      (norm_code(raw), raw, r.get("name") or "", r.get("industry") or "", r.get("added") or "",
                       r.get("source") or "", " ".join(str(r.get("focus") or "").split()), i))
     return len(rows)
+
+
+MANUAL_SOURCE = "manual"   # 人手工加入的自选股：周度选股整体替换时保留，只能用 fw store watch rm 移出
+
+
+def add_watch(conn, code, *, name="", industry="", focus="", by="manual") -> dict:
+    """手工加入自选股（来源 manual，排在名单末尾）；已在名单里的改为 manual 并更新给出的字段。"""
+    raw = str(code).strip()
+    code_n = norm_code(raw)
+    old = conn.execute("SELECT * FROM watchlist WHERE code=?", (code_n,)).fetchone()
+    pos = conn.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM watchlist WHERE active=1").fetchone()[0]
+    added = old["added_date"] if old and old["active"] and old["added_date"] else C.today_str()
+    conn.execute("INSERT INTO watchlist(code, code_raw, name, industry, added_date, source, focus, active, position) "
+                 "VALUES (?,?,?,?,?,?,?,1,?) ON CONFLICT(code) DO UPDATE SET code_raw=excluded.code_raw, "
+                 "name=COALESCE(NULLIF(excluded.name, ''), watchlist.name), industry=COALESCE(NULLIF(excluded.industry, ''), watchlist.industry), "
+                 "added_date=excluded.added_date, source=excluded.source, focus=COALESCE(NULLIF(excluded.focus, ''), watchlist.focus), "
+                 "position=CASE WHEN watchlist.active=1 THEN watchlist.position ELSE excluded.position END, active=1",
+                 (code_n, raw, name or "", industry or "", added, MANUAL_SOURCE, " ".join(str(focus or "").split()), pos))
+    return next(w for w in watchlist_rows(conn) if w["code"] == code_n)
+
+
+def remove_watch(conn, code, *, by="manual") -> bool:
+    """移出自选股（置 active=0，行保留可追溯）。"""
+    return conn.execute("UPDATE watchlist SET active=0 WHERE code=? AND active=1", (norm_code(code),)).rowcount > 0

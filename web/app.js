@@ -106,7 +106,7 @@ function md(src){
       const rows=[];while(i<L.length&&/^\s*\|/.test(L[i]))rows.push(L[i++]);
       const cells=r=>r.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim());
       const body=rows.slice(1).filter(r=>!/^\s*\|[\s:|-]+\|?\s*$/.test(r));
-      h+='<div class="tbl-wrap"><table class="md-table"><thead><tr>'+cells(rows[0]).map(c=>`<th>${inline(c)}</th>`).join('')+'</tr></thead><tbody>'+
+      h+='<div class="tbl-wrap"><table class="md-table sortable-tbl"><thead><tr>'+cells(rows[0]).map(c=>`<th>${inline(c)}</th>`).join('')+'</tr></thead><tbody>'+
         body.map(r=>'<tr>'+cells(r).map(c=>`<td>${inline(c)}</td>`).join('')+'</tr>').join('')+'</tbody></table></div>';continue}
     if(/^>\s?/.test(l)){const b=[];while(i<L.length&&/^>\s?/.test(L[i]))b.push(L[i++].replace(/^>\s?/,''));h+=`<blockquote>${inline(b.join(' '))}</blockquote>`;continue}
     if(isList(l)){const b=[];while(i<L.length&&(isList(L[i])||(/^\s{2,}\S/.test(L[i])&&!/^\s*```/.test(L[i]))))b.push(L[i++]);h+=mdList(b);continue}
@@ -116,6 +116,50 @@ function md(src){
   }
   return h;
 }
+
+/* ---------------- 通用表头排序 ----------------
+   <table class="sortable-tbl" data-sid="稳定的表名">（Markdown 表按表头文字自动取名）。点表头：降序 → 升序 → 原顺序；
+   单元格取 data-v，没有就取文字；以数字开头（+12.3% / 3 ↑2 / -0.5）按数字比，否则按中文文字比；空值与「-」始终排最后。
+   排序状态按表名记在 TSORT 里：数据刷新、页面重画后自动恢复。 */
+const TSORT={};
+function tsVal(td){
+  if(!td)return null;
+  const raw=td.dataset.v!==undefined?td.dataset.v:td.textContent.trim();
+  if(raw===''||raw==='-'||raw==='—')return null;
+  const m=/^[+\-−]?\d/.test(raw)&&raw.replace(/[,，\s]/g,'').replace('−','-').match(/^[+-]?\d+(\.\d+)?/);
+  return m?parseFloat(m[0]):raw}
+function tsSid(tbl){
+  if(!tbl.dataset.sid)tbl.dataset.sid='md:'+[...tbl.tHead.rows[0].cells].map(c=>c.textContent.trim()).join('|');
+  return tbl.dataset.sid}
+function tsApply(tbl){
+  const st=TSORT[tsSid(tbl)],ths=[...tbl.tHead.rows[0].cells],tb=tbl.tBodies[0];
+  ths.forEach((th,i)=>{th.classList.add('sortable');th.classList.toggle('sorted',!!st&&st.c===i);th.classList.toggle('asc',!!st&&st.c===i&&st.asc)});
+  if(!tb)return;
+  const rows=[...tb.rows];
+  if(rows.length<2||rows.some(r=>r.cells.length!==ths.length))return;   // 「没有数据」之类的整行合并单元格不排
+  rows.forEach((r,i)=>{if(r.dataset.i===undefined)r.dataset.i=i});
+  const key=st?r=>tsVal(r.cells[st.c]):null;
+  rows.sort((a,b)=>{
+    if(!st)return a.dataset.i-b.dataset.i;
+    const x=key(a),y=key(b);
+    if(x===null||y===null)return x===y?a.dataset.i-b.dataset.i:x===null?1:-1;
+    const nx=typeof x==='number',ny=typeof y==='number';
+    const c=nx&&ny?x-y:nx!==ny?(nx?-1:1):String(x).localeCompare(String(y),'zh');
+    return (st.asc?c:-c)||a.dataset.i-b.dataset.i});
+  rows.forEach(r=>tb.appendChild(r))}
+function bindSortTables(root){
+  (root||document).querySelectorAll('table.sortable-tbl').forEach(tbl=>{
+    if(tbl.dataset.sbound||!tbl.tHead||!tbl.tHead.rows.length)return;
+    tbl.dataset.sbound='1';
+    tsApply(tbl);
+    [...tbl.tHead.rows[0].cells].forEach((th,i)=>th.addEventListener('click',()=>{
+      const sid=tsSid(tbl),s=TSORT[sid];
+      if(!s||s.c!==i){const v=[...tbl.tBodies[0].rows].map(r=>tsVal(r.cells[i])).find(x=>x!==null);
+        const first=typeof v!=='number';                     // 数字列先降序，文字列先升序
+        TSORT[sid]={c:i,asc:first,first}}
+      else if(s.asc===s.first)s.asc=!s.asc;                   // 第二次点：反向
+      else delete TSORT[sid];                                 // 第三次点：恢复原顺序
+      tsApply(tbl)}))})}
 
 /* ---------------- state ---------------- */
 const S={live:{},liveIdx:{},rate:D.hkd_cny||0.85,liveAt:null,liveOk:false,auto:true,timer:null,sort:{k:'mv',asc:false},klines:{},hf:'all',sf:'all'};
@@ -372,7 +416,7 @@ function detailHtml(s,w){
     const kv=(l,v)=>v!=null&&v!==''?`<div class="stat"><div class="l">${l}</div><div class="v" style="font-size:14px">${v}</div></div>`:'';
     return `<div class="card"><h3>分类与归属 <span class="hint">来自 core_auto.json（${esc(((D.core&&(D.core.generated_at||D.core.asof))||'').slice(0,16))} 复查）</span></h3>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small muted">类型</span><b>${esc(dt.type||'-')}</b><span class="small muted" style="margin-left:12px">归属</span>${grpTag(sg)}${dt.tier?`<span class="small muted" style="margin-left:12px">行业景气</span><span class="tag">${esc(dt.tier)}</span>`:''}</div>
-      <div class="why-box">${sg==='trade'?tradeWhy(s,dt):sg==='cand'?`<b>为什么在候选区：</b>${esc(dt.why||'-')}<div class="small muted" style="margin-top:4px">候选区 = 自选股里通过长线准入条件、且处于买入区（或有政策分 / 景气档位变化）的股票；长线仓有空位或轮换时从这里挑。${s.source?`来源：${esc(s.source)}${s.added?`（${esc(s.added)} 加入）`:''}`:''}</div>`:`<b>为什么归到「${GL[sg]}」：</b>${esc(dt.why||'-')}`}${sg==='watch'?'<div class="small muted" style="margin-top:4px">待观察 = 仍在长线仓，但本次复查未通过长线条件或触发了逻辑复查，下次复查决定去留。</div>':''}${dt.industry_note?`<div class="small muted" style="margin-top:6px">行业：${esc(dt.industry_note)}</div>`:''}</div>
+      <div class="why-box">${sg==='trade'?tradeWhy(s,dt):sg==='cand'?`<b>为什么在候选区：</b>${esc(dt.why||'-')}<div class="small muted" style="margin-top:4px">${s.manual?'这只在你的<b>手工候选名单</b>里（fw cand / 股市追踪页上方「手工候选名单」维护），不论是否通过长线条件都显示在候选区；系统只在通过长线条件且进入买入区时才给买入建议，没通过的条件见下方长线条件逐项检查。':'候选区 = 自选股里通过长线准入条件、且处于买入区（或有政策分 / 景气档位变化）的股票；长线仓有空位或轮换时从这里挑。'}${s.source?`来源：${esc(s.source==='manual'?'手工加入':s.source)}${s.added?`（${esc(s.added)} 加入）`:''}`:''}</div>`:`<b>为什么归到「${GL[sg]}」：</b>${esc(dt.why||'-')}`}${sg==='watch'?'<div class="small muted" style="margin-top:4px">待观察 = 仍在长线仓，但本次复查未通过长线条件或触发了逻辑复查，下次复查决定去留。</div>':''}${dt.industry_note?`<div class="small muted" style="margin-top:6px">行业：${esc(dt.industry_note)}</div>`:''}</div>
       ${(dt.review||[]).map(r=>`<div class="rv">⚠ ${esc(r)}</div>`).join('')}
       <div class="grid two" style="margin-top:12px;align-items:start"><div>${nAll?`<div class="small muted" style="margin-bottom:4px">${sg==='trade'?'为什么没进长线 · ':''}长线准入条件 · 通过 ${nPass}/${nAll}${dt.screen_ok?' <span class="tag ok">全部满足</span>':''}</div><table class="chk"><tbody>${ck}</tbody></table>`:`<div class="small muted">为什么没进长线：${esc(dt.why||'不适用长线准入条件')}（港股 / 非个股固定归交易仓）</div>`}</div>
       <div><div class="stats" style="grid-template-columns:repeat(2,1fr)">${kv('估值分区',esc(ZN[dt.zone]||dt.zone||'-'))}${kv('目标价',isNum(dt.target)?fx(dt.target,d):'-')}${kv('距目标空间',isNum(dt.upside_pct)?`<span class="${cls(dt.upside_pct)}">${pct(dt.upside_pct,1)}</span>`:'-')}${kv('系统动作',esc(dt.action||'无'))}</div>
@@ -497,7 +541,7 @@ const SL={core:{name:'长线仓',horizon:'6–12 个月分批兑现',color:'#3a6
 const grpTag=(g,cl='')=>`<span class="tag g-${g} ${cl}">${GL[g]||g}</span>`;
 function grpBar(cur,attr){const L=attr==='sf'?allS:stocks,n={all:L.length,core:0,trade:0,watch:0,cand:0};L.forEach(s=>n[grpOf(s)]++);
   const opts=[['all','全部'],['core','长线'],['trade','交易'],['watch','待观察']].concat(attr==='sf'&&cands.length?[['cand','候选']]:[]);
-  return `<div class="fbar">${opts.map(([k,l])=>`<button class="btn ${cur===k?'on':''}" data-${attr}="${k}" title="${k==='watch'?'长线仓里归属待定：触发逻辑复查，或本次没过长线条件、只因上次已归长线仓留着':k==='cand'?'候选区：未持有、通过长线条件且在买入区（或有政策分 / 档位变化）的自选股':''}">${l}<span class="n">${n[k]}</span></button>`).join('')}</div>`}
+  return `<div class="fbar">${opts.map(([k,l])=>`<button class="btn ${cur===k?'on':''}" data-${attr}="${k}" title="${k==='watch'?'长线仓里归属待定：触发逻辑复查，或本次没过长线条件、只因上次已归长线仓留着':k==='cand'?'候选区：未持有、通过长线条件且在买入区（或有政策分 / 档位变化）的自选股，以及手工候选名单里的股票':''}">${l}<span class="n">${n[k]}</span></button>`).join('')}</div>`}
 /* 交易仓：为什么适合短期持有 / 做T（用实时价 + 快照技术位 + ATR + 复查估值景气拼出来） */
 function tradeWhy(s,dt){
   const q=quoteOf(s),t=(s.snap&&s.snap.tech)||{},px=q.price,mv=dt.min_move_pct||3,hd=dt.hold_days||5,out=[];
@@ -554,7 +598,33 @@ function trackRow(it){
   return {s,w,g,q,cr,sg,name:s.name,pct:q.pct,ma20:rel(t.ma20),h20:rel(t.high20),l20:rel(t.low20),up,pp:cr?cr.pp:null,
     sig:sg?sg.date+(sg.time||''):'',note:(w&&w.focus)||s.stance||''}}
 const TFL={all:['全部',()=>true],core:['长线',r=>r.g==='core'],trade:['交易',r=>r.g==='trade'],watch:['待观察',r=>r.g==='watch'],
-  self:['自选',r=>r.g==='cand'||r.g==='self'],buy:['建议买入',r=>r.cr&&/^(买入|补仓)/.test(r.cr.advice)],policy:['政策相关',r=>!!r.pp]};
+  cand:['候选',r=>r.g==='cand'],self:['自选',r=>r.g==='cand'||r.g==='self'],buy:['建议买入',r=>r.cr&&/^(买入|补仓)/.test(r.cr.advice)],policy:['政策相关',r=>!!r.pp]};
+/* 手工候选名单（fw cand / POST /api/cands）：用户维护，总是显示在候选区；写请求带 X-FW-Console 头 */
+async function apiWrite(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-FW-Console':'1'},body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){j={error:'HTTP '+r.status}}
+  if(!r.ok)throw new Error(j.error||'HTTP '+r.status);return j}
+const manualList=()=>(D.watch||[]).filter(w=>w.source==='manual');
+function candBox(){
+  const L=manualList();
+  return `<div class="cand-box"><b>手工候选名单</b><span class="hint">你维护的股票总是显示在候选区；系统只在通过长线条件且进入买入区时给买入建议</span>
+    <span class="chips">${L.map(w=>`<span class="chip"><a href="#track/${esc(w.code)}">${esc(w.name||w.code)}</a><span class="code">${esc(w.code)}</span><button title="移出手工候选名单" data-cand-rm="${esc(w.code)}">✕</button></span>`).join('')||'<span class="muted small">（空）</span>'}</span>
+    <span class="cand-add"><input id="candCode" placeholder="股票代码，多只用逗号或空格分隔" size="26"><button class="btn" id="candAdd">加入</button></span>
+    <span class="small" id="candMsg"></span></div>`}
+async function candAfter(msg,bad){
+  try{await fetchSections(['portfolio','watch','core']);applyPortfolio()}catch(e){}
+  render(true);const m=$('#candMsg');if(m){m.textContent=msg;m.className='small '+(bad?'down':'muted')}}
+function bindCandBox(){
+  const inp=$('#candCode'),btn=$('#candAdd');if(!inp)return;
+  const add=async()=>{const v=inp.value.trim();if(!v)return;btn.disabled=true;$('#candMsg').textContent='核对代码中…';
+    try{const r=await apiWrite('/api/cands',{codes:v.split(/[\s,，、]+/).filter(Boolean)});
+      const names=(r.added||[]).map(w=>`${w.name} ${w.code}`).join('、');
+      await candAfter(`已加入：${names}${(r.held||[]).length?`（${r.held.join('、')} 已持仓，不显示在候选区）`:''}。估值和长线条件在下次长线复查后出现。`)}
+    catch(e){btn.disabled=false;const m=$('#candMsg');m.textContent=e.message;m.className='small down'}};
+  btn.onclick=add;inp.onkeydown=e=>{if(e.key==='Enter')add()};
+  document.querySelectorAll('[data-cand-rm]').forEach(b=>b.onclick=async e=>{e.stopPropagation();const c=b.dataset.candRm;
+    if(!confirm(`把 ${c} 移出手工候选名单？`))return;
+    try{await apiWrite('/api/cands/remove',{codes:[c]});await candAfter(`已移出 ${c}`)}catch(err){alert('移出失败：'+err.message)}})}
 function feedHtml(items){
   const since=new Date(Date.now()-30*864e5).toISOString().slice(0,10),ev=[];
   items.forEach(({s,w})=>{
@@ -577,12 +647,12 @@ function policyHtml(){
     <div class="m"><span>权重 <b class="num">${fx(e.w,2)}</b></span><div class="bar" style="width:120px"><i style="width:${Math.round((e.w||0)*100)}%"></i></div>
     <span>减半 ${esc(e.half_at||'-')}</span><span>失效 ${esc(e.expire||'-')}</span>${e.local?`<span class="code">${esc(e.local)}</span>`:''}</div></div>`).join('')||'<div class="empty">当前没有有效政策事件（已全部衰减失效或未录入）</div>';
   const stk=Object.entries(P.stocks||{}).filter(([,v])=>v.pts).map(([c,v])=>`<li><span class="d">${esc(c)}</span><span>个股政策分 <b class="${cls(v.pts)}">${sign(v.pts)}${fx(v.pts,1)}</b>：${esc(v.why||'')}</span></li>`).join('');
-  const ind=`<div class="tbl-wrap"><table><thead><tr><th class="l">行业</th><th>基础分</th><th>政策分</th><th>最终分</th><th class="l">档位</th><th class="l">依据</th></tr></thead><tbody>`+
+  const ind=`<div class="tbl-wrap"><table class="sortable-tbl" data-sid="industry-heat"><thead><tr><th class="l">行业</th><th>基础分</th><th>政策分</th><th>最终分</th><th class="l">档位</th><th class="l">依据</th></tr></thead><tbody>`+
     (P.industries||[]).map(x=>{const ch=(TIER_R[x.tier]??1)!==(TIER_R[x.tier_base]??1);
-      return `<tr><td class="l"><b>${esc(x.name)}</b>${x.rank?`<span class="code">第 ${esc(x.rank)}/${esc(x.of)}</span>`:''}</td><td class="num">${fx(x.score_base,1)}</td>
-      <td><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end"><span class="num small ${cls(x.policy_pts)}">${x.policy_pts?sign(x.policy_pts)+fx(x.policy_pts,1):'0'}</span>${pbar(x.policy_pts,maxp)}</div></td>
+      return `<tr><td class="l" data-v="${esc(x.name)}"><b>${esc(x.name)}</b>${x.rank?`<span class="code">第 ${esc(x.rank)}/${esc(x.of)}</span>`:''}</td><td class="num">${fx(x.score_base,1)}</td>
+      <td data-v="${isNum(x.policy_pts)?x.policy_pts:0}"><div style="display:flex;gap:6px;align-items:center;justify-content:flex-end"><span class="num small ${cls(x.policy_pts)}">${x.policy_pts?sign(x.policy_pts)+fx(x.policy_pts,1):'0'}</span>${pbar(x.policy_pts,maxp)}</div></td>
       <td class="num"><b>${fx(x.score,1)}</b></td>
-      <td class="l small">${ch?`${esc(TIER[x.tier_base])} → <b>${esc(TIER[x.tier])}</b><span class="tag ${TIER_R[x.tier]>TIER_R[x.tier_base]?'new':'ok'}">政策调档</span>`:esc(TIER[x.tier]||'-')}</td>
+      <td class="l small" data-v="${TIER_R[x.tier]??''}">${ch?`${esc(TIER[x.tier_base])} → <b>${esc(TIER[x.tier])}</b><span class="tag ${TIER_R[x.tier]>TIER_R[x.tier_base]?'new':'ok'}">政策调档</span>`:esc(TIER[x.tier]||'-')}</td>
       <td class="l"><div class="stance" style="max-width:300px" title="${esc(x.why||x.policy_brief||'')}">${esc(x.why||'持仓行业，无政策分')}</div></td></tr>`}).join('')+'</tbody></table></div>';
   h+=`<div class="grid two section"><div class="card"><h3>行业景气 = 基础分 + 政策分 <span class="hint">${esc(C.industry_span||'')} · 政策分 ±${maxp} 封顶 · 进高景气仍需净利增长</span></h3><div style="max-height:620px;overflow:auto">${ind}</div>
       ${stk?`<ul class="list" style="margin-top:8px">${stk}</ul>`:''}</div>
@@ -602,7 +672,7 @@ function trackView(code){
   const fbar=`<div class="fbar">${Object.entries(TFL).map(([k,[l,f]])=>`<button class="btn ${TF.f===k?'on':''}" data-tf="${k}">${l}<span class="n">${all.filter(f).length}</span></button>`).join('')}</div>`;
   const C=D.core||{},asof=(C.generated_at||C.asof||'').slice(0,16);
   const body=rows.length?rows.map(r=>{const {s,q,cr,sg}=r,d=priceDigits(s),a=cr?advParts(cr.advice):null,newAnn=r.w&&r.w.snap&&(r.w.snap.announcements_new||[]).length;
-    return `<tr data-code="${esc(s.code)}" class="${ckey(s.code)===ckey(code)?'sel':''}"><td class="l name"><b>${esc(s.name)}</b>${grpTag(r.g)}${thTags(s.thesis)}<span class="code">${esc(s.key||s.code)}${s.industry?' · '+esc(s.industry):''}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
+    return `<tr data-code="${esc(s.code)}" class="${ckey(s.code)===ckey(code)?'sel':''}"><td class="l name"><b>${esc(s.name)}</b>${grpTag(r.g)}${s.manual?'<span class="tag warn" title="手工候选名单（fw cand）">手工</span>':''}${thTags(s.thesis)}<span class="code">${esc(s.key||s.code)}${s.industry?' · '+esc(s.industry):''}</span>${newAnn?'<span class="tag new">新公告</span>':''}</td>
       <td class="num ${cls(q.pct)}">${fx(q.price,d)}</td><td class="num ${cls(q.pct)}">${pct(q.pct)}</td>
       <td class="num ${cls(r.ma20)}">${pct(r.ma20,1)}</td><td class="num ${cls(r.h20)}">${pct(r.h20,1)}</td><td class="num ${cls(r.l20)}">${pct(r.l20,1)}</td>
       <td class="l small">${esc(cr&&cr.zone||'-')}</td><td class="num">${cr&&isNum(cr.target)?fx(cr.target,d):'-'}</td><td class="num ${cls(r.up)}">${pct(r.up,1)}</td>
@@ -611,7 +681,7 @@ function trackView(code){
       <td class="l small">${sg?`${esc(sg.date.slice(4,6)+'-'+sg.date.slice(6))} ${esc(sg.time||'')} ${esc(sg.label)} ${decTag(sg)}`:'<span class="muted">-</span>'}</td>
       <td class="l">${r.note?`<div class="stance pop" data-full="${esc(r.note)}" title="点击查看全文">${esc(r.note)}</div>`:'<span class="muted">-</span>'}</td></tr>`}).join('')
     :`<tr><td colspan="13" class="empty">没有「${esc(TFL[TF.f][0])}」标的</td></tr>`;
-  let h=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>股市追踪 <span class="hint">持仓 ${stocks.length} + 自选 ${(D.watch||[]).length}，共 ${all.length} 只 · 分区 / 目标价 / 建议来自长线复查${asof?'（'+esc(asof)+'）':''}，空间按实时价重算 · 自选只找买点 · 点行在右侧看详情</span></h3>${fbar}</div>
+  let h=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>股市追踪 <span class="hint">持仓 ${stocks.length} + 自选 ${(D.watch||[]).length}，共 ${all.length} 只 · 分区 / 目标价 / 建议来自长线复查${asof?'（'+esc(asof)+'）':''}，空间按实时价重算 · 自选只找买点 · 点行在右侧看详情</span></h3>${fbar}${candBox()}</div>
     <div class="tbl-wrap"><table class="hold"><thead><tr>${th('name','名称','l')}<th>现价</th>${th('pct','涨跌幅')}${th('ma20','距MA20')}${th('h20','距20日高')}${th('l20','距20日低')}<th class="l">分区</th><th>目标价</th>${th('up','空间')}${th('pp','政策分')}<th class="l">建议</th>${th('sig','最近信号','l')}<th class="l">要点 / 定位</th></tr></thead><tbody>${body}</tbody></table></div></div>
     <div class="card section"><h3>近期动态 <span class="hint">自选信号（近 10 天）+ 全部标的公告（近 30 天），按时间倒序</span></h3><div style="max-height:520px;overflow:auto">${feedHtml(items)}</div></div>
     ${policyHtml()}`;
@@ -627,30 +697,31 @@ function trackView(code){
   document.querySelectorAll('th[data-tsort]').forEach(el=>el.onclick=()=>{const k=el.dataset.tsort;if(TF.k===k)TF.asc=!TF.asc;else{TF.k=k;TF.asc=k==='name'}render(true)});
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/'+el.dataset.code});
   bindPop();
+  bindCandBox();
   if(it){const dr=$('#drawer');dr.scrollTop=top;
     $('#dmask').onclick=()=>{location.hash='#track'};$('#dclose').onclick=()=>{location.hash='#track'};
     dr.querySelectorAll('[data-dnav]').forEach(b=>b.onclick=()=>{const i=TF.order.findIndex(c=>ckey(c)===ckey(code))+(+b.dataset.dnav);if(TF.order[i])location.hash='#track/'+TF.order[i]});
     bindDetail(it.s)}
 }
 
-/* ---------- 分行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow） ---------- */
+/* ---------- 行业资金变化（新浪板块资金，近 5 / 20 日；后端 fw.sources.sector_flow）；两张表都可点表头排序 ---------- */
 const SF_STATE_CLS={'加速流入':'up','持续流入':'up','由出转入':'up','由入转出':'down','持续流出':'down','加速流出':'down'};
 function sectorFlowCard(){
   const F=D.sector_flows;if(!F||!(F.industries||[]).length)return '';
   const yi=v=>isNum(v)?`<span class="${cls(v)}">${sign(v)}${v.toFixed(1)}</span>`:'-';
   const st=s=>`<span class="tag ${SF_STATE_CLS[s]==='up'?'new':SF_STATE_CLS[s]==='down'?'ok':''}">${esc(s)}</span>`;
   const streak=n=>n?`<span class="${n>0?'up':'down'}">${n>0?'入':'出'} ${Math.abs(n)} 日</span>`:'-';
-  const row=(x,extra)=>`<tr><td class="l">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td>${streak(x.streak)}</td>`;
+  const row=(x,extra)=>`<tr><td class="l" data-v="${esc(x.name)}">${esc(x.name)}${extra||''}</td><td>${yi(x.today_yi)}</td><td>${yi(x.s5_yi)}</td><td>${yi(x.p5_yi)}</td><td class="l">${st(x.state)}</td><td>${yi(x.s20_yi)}</td><td${isNum(x.streak)&&x.streak?` data-v="${x.streak}"`:''}>${streak(x.streak)}</td>`;
   const head=(first,more)=>`<thead><tr><th class="l">${first}</th><th>今日</th><th>近 5 日</th><th>前 5 日</th><th class="l">状态</th><th>近 20 日</th><th>连续</th>${more||''}</tr></thead>`;
   const groups=(F.groups||[]).map(g=>row(g,`<div class="small muted">${esc((g.members||[]).join(' + '))}</div>`)+'</tr>').join('');
   const inds=F.industries.map(x=>{const ch=isNum(x.rank5_week_ago)?x.rank5_week_ago-x.rank5:null;
     return row(x)+`<td>${x.rank5}${ch?` <span class="small ${ch>0?'up':'down'}">${ch>0?'↑':'↓'}${Math.abs(ch)}</span>`:''}</td></tr>`}).join('');
   const turn=(F.turning||[]);
-  return `<div class="card section"><h3>分行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日</span></h3>
+  return `<div class="card section"><h3>行业资金变化 <span class="hint">新浪板块净流入，单位亿元 · 截至 ${esc(F.date||'-')}${F.live?'（今日为盘中累计）':''} · 状态比较近 5 日与前 5 日 · 点表头排序</span></h3>
     ${turn.length?`<div class="small" style="margin:4px 0 8px">资金转向：${turn.map(esc).join('、')}</div>`:''}
-    <div class="tbl-wrap"><table>${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
-    <details class="fold"><summary>全部 ${F.industries.length} 个行业（按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
-      <div class="tbl-wrap"><table>${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
+    <div class="tbl-wrap"><table class="sortable-tbl" data-sid="sf-groups">${head('关注分组')}<tbody>${groups||'<tr><td colspan="7" class="empty">signals/sector_groups.json 没有分组</td></tr>'}</tbody></table></div>
+    <details class="fold"><summary>全部 ${F.industries.length} 个行业（默认按近 5 日净流入排序，排名箭头为与一周前相比）</summary>
+      <div class="tbl-wrap"><table class="sortable-tbl" data-sid="sf-industries">${head('行业','<th>5 日排名</th>')}<tbody>${inds}</tbody></table></div></details>
     ${(F.errors||[]).length?`<div class="small muted">数据缺口：${F.errors.map(esc).join('；')}</div>`:''}</div>`;
 }
 
@@ -705,6 +776,10 @@ setInterval(()=>{if(!document.hidden)syncData()},60000);
 
 $('#btnRefresh').onclick=()=>{refreshLive();syncData()};
 $('#btnAuto').onclick=()=>setAuto(!S.auto);
+// 任何页签（含异步渲染的日志 / 报告）里新出现的可排序表格自动绑定；已绑定的表不重复处理，排序本身的 DOM 移动不会再触发
+let tsPending=false;
+new MutationObserver(()=>{if(tsPending)return;tsPending=true;requestAnimationFrame(()=>{tsPending=false;bindSortTables($('#view'))})})
+  .observe($('#view'),{childList:true,subtree:true});
 renderFoot();
 setStatus('snap');render(false);setAuto(true);refreshLive();
 })();

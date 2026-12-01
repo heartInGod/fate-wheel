@@ -473,6 +473,31 @@ def create_app(daemon=None):
         r = await run_in_threadpool(control.get, id)
         return js(200, r) if r else js(404, {"error": f"没有这条命令：{id}"})
 
+    # 手工候选名单（fw.cands）：控制台候选区手动加入 / 移出股票
+    @app.get("/api/cands")
+    async def api_cands():
+        from fw import cands
+        return await call(cands.rows)
+
+    @app.post("/api/cands")
+    async def api_cands_add(request: Request):
+        from fw import cands
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(lambda: cands.add(b.get("codes") or b.get("code") or "", name=str(b.get("name") or ""),
+                                            note=str(b.get("note") or ""), by="console"))
+
+    @app.post("/api/cands/remove")
+    async def api_cands_rm(request: Request):
+        from fw import cands
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(lambda: cands.remove(b.get("codes") or b.get("code") or "", by="console"))
+
     @app.get("/api/console/{name}")
     async def api_console(name: str, request: Request):
         from fw import console as K

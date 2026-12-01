@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw ctl ...` / `fw step ...`）。
+"""fate-wheel 后台系统命令行（经 main.py 调用：`fw store ...` / `fw cand ...` / `fw ctl ...` / `fw step ...`）。
 
   fw store status                 各表行数、最近一次文件同步
   fw store holding list           当前持仓（含 T+1 推导后的可用数量）
@@ -14,6 +14,12 @@
   fw store import                 thesis.json / 旧 signals jsonl → fw.db（幂等；flow 开始时自动执行）
   fw store export-csv [目录]       导出人可读的 CSV 副本（默认 data/backup/csv-<日期>/；系统不读这些文件）
   fw store backup                 在线备份 fw.db
+
+  fw cand list                    手工候选名单（用户维护，总是显示在控制台候选区）
+  fw cand add 代码... [--name 名称] [--note 关注要点]
+                                  加入手工候选名单（只收沪深 A 股个股；用行情核对代码、补全名称）；估值与长线条件在下次
+                                  长线复查（fw core review，周五收盘后自动）后出现
+  fw cand rm 代码...               移出手工候选名单
 
   fw ctl status [--date D]        今日各作业运行与步骤、调度（下次触发 / 暂停）、后台是否在线、最近命令、通知与 LLM 用量
                                   （只读 fw.db，不需要连后台）
@@ -265,6 +271,23 @@ def cmd_step(a):
         print(__doc__)
 
 
+# ================================================================ cand
+
+def cmd_cand(a):
+    from fw import cands
+    try:
+        if a.sub == "list":
+            _p(cands.rows())
+        elif a.sub == "add" and a.args:
+            _p(cands.add(a.args, name=a.name or "", note=a.note or "", by="cli"))
+        elif a.sub == "rm" and a.args:
+            _p(cands.remove(a.args, by="cli"))
+        else:
+            print(__doc__)
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     sys.argv_orig = argv  # _need_venv() 换解释器时原样传回 main.py
@@ -284,7 +307,7 @@ def main(argv=None):
     if a.help or not a.group:
         print(__doc__)
         return 0
-    {"store": cmd_store, "ctl": cmd_ctl, "step": cmd_step}.get(a.group, lambda _a: print(__doc__))(a)
+    {"store": cmd_store, "ctl": cmd_ctl, "step": cmd_step, "cand": cmd_cand}.get(a.group, lambda _a: print(__doc__))(a)
     return 0
 
 
