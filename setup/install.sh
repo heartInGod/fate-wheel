@@ -24,6 +24,9 @@ cd "$ROOT" || exit 1
 exec "$ROOT/.venv/bin/python" main.py "\$@"
 EOF
 chmod +x "$HOME/.local/bin/fw"
+# GPT 兜底（codex_sub）：openai-codex 自带的 codex 二进制链到 ~/.local/bin/codex，用于 codex login --device-auth
+CODEX_BIN="$(.venv/bin/python -c 'import codex_cli_bin, os; print(os.path.join(os.path.dirname(codex_cli_bin.__file__), "bin", "codex"))' 2>/dev/null || true)"
+[ -x "$CODEX_BIN" ] && ln -sf "$CODEX_BIN" "$HOME/.local/bin/codex"
 
 echo "== 3. 数据库：迁移 + 导入 + 对账"
 .venv/bin/python main.py store import

@@ -11,6 +11,8 @@ dependencies = [
     "apscheduler>=3.11,<4",
     "fastapi>=0.110",
     "jsonschema>=4.20,<5",
+    "openai-codex>=0.172",
+    "openai-codex-cli-bin>=0.172",
     "uvicorn>=0.29",
 ]
 
@@ -18,3 +20,13 @@ dependencies = [
 # package=false 让 uv 只管理 Python 版本/依赖，不尝试 build src/fate_wheel。
 [tool.uv]
 package = false
+
+# openai-codex（GPT 兜底模型，走 ChatGPT 订阅额度）清华源未同步，只这两个包走阿里云源
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple"
+explicit = true
+
+[tool.uv.sources]
+openai-codex = { index = "aliyun" }
+openai-codex-cli-bin = { index = "aliyun" }

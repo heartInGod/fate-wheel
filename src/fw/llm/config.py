@@ -39,7 +39,7 @@ def model_cfg(ref: str = "default") -> dict:
     cfg = config()
     m = dict(cfg.get(ref) or {})
     out = {k: v for k, v in m.items() if not k.endswith("_env")}
-    for key in ("provider", "base_url", "model", "api_key"):
+    for key in ("provider", "base_url", "model", "api_key", "proxy", "codex_home"):
         env = m.get(f"{key}_env")
         if env and os.environ.get(env):
             out[key] = os.environ[env]
@@ -87,8 +87,24 @@ def pricing() -> dict:
     return config().get("pricing_usd_per_mtok") or {}
 
 
+def failover_cfg() -> dict:
+    """调用级兜底：chain[0] 是主模型，网络类错误时依次换后面的 ref（见 fw/llm/failover.py）。"""
+    return config().get("failover") or {}
+
+
 def ready(ref: str = "default") -> tuple[bool, str]:
     m = model_cfg(ref)
+    if not m.get("provider") and not m.get("base_url"):
+        return False, f"llm.json 里没有 {ref} 配置"
+    if (m.get("provider") or "").lower() == "codex_sub":
+        home = os.path.expanduser(m.get("codex_home") or "~/.codex")
+        try:
+            import openai_codex  # noqa: F401
+        except ImportError:
+            return False, f"{ref}（codex_sub）未安装 openai-codex（项目目录运行 uv sync）"
+        if not os.path.exists(os.path.join(home, "auth.json")):
+            return False, f"{ref}（codex_sub）未登录：{home}/auth.json 不存在（WSL 里运行 codex login --device-auth；codex 命令由 setup/install.sh 链到 ~/.local/bin）"
+        return True, f"codex_sub {m.get('model') or 'codex-default'}" + ("（代理）" if m.get("proxy") else "（无代理）")
     miss = [k for k in ("base_url", "model", "api_key") if not m.get(k)]
     if miss:
         return False, f"{ref} 缺少 {'/'.join(miss)}（在 {ENV_FILE} 配置 FW_LLM_BASE_URL / FW_LLM_MODEL / FW_LLM_API_KEY）"

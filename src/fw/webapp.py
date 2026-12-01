@@ -74,6 +74,9 @@ def _v_llm(doc, _tmp):
         m = doc.get(ref)
         if not isinstance(m, dict) or not m.get("model") or not m.get("api_key_env"):
             raise ValueError(f"{ref} 需要 model 与 api_key_env（只写环境变量名，Key 本身放 ~/.config/fate-wheel/env）")
+    chain = (doc.get("failover") or {}).get("chain") or []
+    if not isinstance(chain, list) or any(not isinstance(doc.get(r), dict) for r in chain):
+        raise ValueError("failover.chain 应为已定义的模型名列表（如 [\"default\", \"fallback\"]）")
     for k, v in (doc.get("tasks") or {}).items():
         if not isinstance(v, dict):
             raise ValueError(f"tasks.{k} 应为对象")

@@ -1,4 +1,4 @@
-"""模型 provider：Anthropic Messages API / OpenAI 兼容 chat.completions / 回放（离线测试）。
+"""模型 provider：Anthropic Messages API / OpenAI 兼容 chat.completions / codex_sub（GPT 兜底，见 codex.py）/ 回放（离线测试）。
 
 - 只发文本消息，**不传 tools 参数**：模型的每步输出都是 fw/turn JSON，由系统解析。
 - 网络错误、429、5xx 在这里退避重试（不计入决策步数）；4xx 其余直接抛。
@@ -15,9 +15,12 @@ from dataclasses import dataclass, field
 
 
 class LLMError(RuntimeError):
-    def __init__(self, msg, status=None, retryable=False):
+    """retryable=True 表示网络类故障（网络错误 / 超时 / 408 / 409 / 429 / 5xx）：本模型内退避重试，用尽后由 failover 换后备模型。"""
+
+    def __init__(self, msg, status=None, retryable=False, kind=None):
         super().__init__(msg)
         self.status, self.retryable = status, retryable
+        self.kind = kind or ("network" if retryable else "http")
 
 
 @dataclass
@@ -172,6 +175,9 @@ def make_client(cfg: dict) -> BaseClient:
         return AnthropicClient(cfg)
     if p in ("openai", "openai_compat", "openai-compatible"):
         return OpenAICompatClient(cfg)
+    if p == "codex_sub":
+        from fw.llm.codex import CodexSubClient
+        return CodexSubClient(cfg)
     raise LLMError(f"未知 provider：{p}")
 
 

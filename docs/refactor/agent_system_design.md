@@ -471,8 +471,10 @@ prompts/
 {
   "default": {"provider": "anthropic", "base_url": "https://<endpoint>", "model": "<model-id>",
               "api_key_env": "FW_LLM_API_KEY", "timeout_s": 180, "max_retries": 3, "max_output_tokens": 8000},
-  "fallback": {"provider": "openai_compat", "base_url": "https://<endpoint>", "model": "<model-id>",
-               "api_key_env": "FW_LLM_FALLBACK_KEY"},
+  "fallback": {"provider": "codex_sub", "codex_home": "~/.codex", "proxy_env": "FW_CODEX_PROXY", "model": null,
+               "timeout_s": 240, "max_concurrency": 2},
+  "failover": {"chain": ["default", "fallback"], "primary_max_retries": 1,
+               "breaker": {"fails": 3, "window_s": 180, "cooldown_s": 300}},
   "tasks": {
     "premarket": {"model_ref": "default", "temperature": 0.2},
     "intraday":  {"model_ref": "default", "temperature": 0.2},
@@ -609,7 +611,7 @@ def run_decision_loop(task, context_md, fns, limits, client, audit):
 | token 上限 | 单次输入 ≤ 120K；单次决策累计 ≤ 1.2M（含缓存读取）；当日费用上限见 `config/llm.json` |
 | 校验器修改 | 决策被拒绝时最多修改 3 次，计入 20 步 |
 | 超限处理 | 步数、时长、token 任一超限即结束，本次记为「无决策」，发系统告警（附纯数据摘要） |
-| 失败处理 | 网络或 5xx 在 `client.py` 内退避重试（不计步数）；整个循环失败后由 Prefect task 重试 1 次（换备用模型） |
+| 失败处理 | 网络或 5xx 在 `client.py` 内退避重试（不计步数）；重试用尽仍是网络类错误 → `failover.py` 当场换后备模型（GPT，`codex_sub`：openai-codex SDK 复用 ChatGPT 订阅登录态），本轮循环不再切回；主模型短时连续失败则熔断、新调用直接走后备并发系统告警。步骤级重试只处理其他故障，不换模型 |
 | 缓存 | 系统提示词、函数目录、上下文包放在消息前部，开启提供方前缀缓存，后续步骤只增量计费 |
 | 审计 | 每步的原始输出、校验结果、请求与执行结果摘要、token、耗时写入 transcript；`llm_calls` 记录步数、请求数、格式错误次数、校验修改次数 |
 | 可复现 | transcript + 上下文包 sha256 + prompt 版本 + 模型 id，可以离线重放（函数结果从 transcript 回放，不重新读取） |
@@ -1087,7 +1089,7 @@ CREATE TABLE notifications (
 | 风险 | 影响 | 缓解 |
 |---|---|---|
 | 公开数据接口改版/封 IP | 数据包不完整 | 保留现有回退与熔断；data_gate 降级标记；系统告警 |
-| LLM 调用失败或超时 | 盘前无决策 | 重试 + 备用模型；失败时发「系统」通知并附纯数据摘要（不含建议） |
+| LLM 调用失败或超时 | 盘前无决策 | 重试 + 调用级切换 GPT 兜底（熔断时告警）；仍失败时发「系统」通知并附纯数据摘要（不含建议） |
 | LLM 费用失控 | 成本 | 每日预算上限、单次输入 token 上限、盘中触发式调用 |
 | 检索作业失效（CLI 升级改参数、登录过期、服务端搜索不可用） | 当天没有归因与检索类前提核实 | 按数据缺失降级，盘前决策照常；系统告警；CLI 版本锁定，升级前先跑验证脚本；保留替换为其他搜索方案的路径 |
 | 检索作业越权（Agent 执行命令、读写文件） | 数据或台账被改 | 独立 Linux 用户 + 空工作目录 + 独立数据目录；工具调用审计，出现非检索工具即作废并告警 |
