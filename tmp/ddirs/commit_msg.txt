@@ -1,0 +1,12 @@
+feat(paths): 库与技术日志迁出项目目录——fw.db 默认 ~/db/fate-wheel/fw.db，技术日志 ~/logs/fate-wheel/<YYYY-MM-DD>/
+
+数据层与项目解耦，切分支 / 换 worktree 不影响库和日志。
+
+- config/system.json、common.SYSTEM_DEFAULTS：db_path 改为 ~/db/fate-wheel/fw.db，新增 log_dir（~/logs/fate-wheel；相对路径仍相对 ROOT）
+- logroll.SYS_LOGS 读 log_dir；agent/tasks.py（LLM transcript）、agent/research.py（诊断目录）不再自己拼 ROOT/logs，统一走 logroll，测试替换 SYS_LOGS 后也不再写进项目 logs/
+- setup/shadow.py：线上库位置读线上 config 的 db_path；影子配置加 log_dir=data/shadow/logs，不与线上日志混写
+- setup/validate_flows.sh、tests/fw_testbase.py：日志写隔离目录
+- 新增 setup/migrate_data_dirs.sh：一次性迁移（盘中 / 有作业运行时拒绝；新位置空库挪 trash、有数据则中止；停后台 → quick_check + checkpoint → 搬库并核对行数 → 搬日期目录 → 启动）
+- 文档：AGENTS.md、README.md、setup/README.md、docs/data_sources.md
+
+上线：合并后先不要运行 fw 命令（新代码会在新位置建空库），收盘后执行 bash setup/migrate_data_dirs.sh。

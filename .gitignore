@@ -54,5 +54,6 @@ secret*
 config.local.*
 # 通知配置含桥接 token，入库模板为 notify.example.json
 config/notify.json
+config/
 setup/wechat_bridge/bridge_config.json
 setup/wechat_bridge/outbox.txt

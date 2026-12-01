@@ -186,3 +186,10 @@ body.noscroll{overflow:hidden}
 .dhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:12px 0 10px;background:var(--bg)}
 .dhead .btn[disabled]{opacity:.4;cursor:default}
 @keyframes dslide{from{transform:translateX(40px);opacity:.4}to{transform:none;opacity:1}}
+/* 今日个股建议（持仓总览） */
+.adv-it{display:grid;grid-template-columns:110px 1fr auto;gap:10px;align-items:start;padding:8px 0;border-top:1px solid var(--line)}
+.adv-it:first-of-type{border-top:0}
+.adv-it .adv-m .tag:first-child{margin-left:0;margin-right:6px}.adv-it .code{font-size:12px;color:var(--sub);margin:0 8px 0 6px}
+.adv-it .adv-r{margin-top:3px;max-width:820px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:zoom-in}
+.adv-it .adv-b{white-space:nowrap}.adv-it.read{opacity:.6}
+.adv-read summary{cursor:pointer;color:var(--sub);font-size:13px;padding:8px 0 4px;border-top:1px dashed var(--line);margin-top:6px}

@@ -6,7 +6,7 @@
   "market_interval_s": 300,
   "sample_windows": [["09:30", "11:30"], ["13:00", "15:00"]],
   "trigger_windows": [["09:31", "11:28"], ["13:01", "14:55"]],
-  "policy": {"min_gap_min": 10, "merge_before_min": 5, "max_per_day": 12, "confirm": 2, "cooldown_min": 30},
+  "policy": {"min_gap_min": 10, "merge_before_min": 5, "max_per_day": 30, "confirm": 2, "cooldown_min": 30},
   "indices": {"sh000001": "上证指数", "sz399006": "创业板指"},
   "rules": {
     "accumulation":      {"enabled": true, "trigger": true,  "side": "buy",  "scope": "all",  "window_min": 15, "min_yuan": 5000000, "float_frac": 0.0002, "intensity": 0.25, "max_abs_ret_pct": 0.8, "max_day_pct": 5.0},

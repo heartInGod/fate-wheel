@@ -1,0 +1,131 @@
+== 1. Python 环境（uv sync）
+Resolved 23 packages in 1ms
+Uninstalled 88 packages in 470ms
+Installed 3 packages in 9ms
+ - aiosqlite==0.22.1
+ - alembic==1.20.1
+ - amplitude-analytics==1.3.0
+ - apprise==2.3.0
+ + apscheduler==3.11.3
+ - asgi-lifespan==2.1.0
+ - asyncpg==0.32.0
+ - beartype==0.23.1
+ - burner-redis==0.1.7
+ - cachetools==8.0.3
+ - certifi==2026.11.20
+ - cffi==2.1.1
+ - charset-normalizer==3.5.3
+ - cloudpickle==3.1.3
+ - colorama==0.4.6
+ - coolname==5.0.0
+ - cronsim==2.9
+ - cryptography==50.0.2
+ - cyclopts==5.5.3
+ - dateparser==1.5.1
+ - docker==7.2.0
+ - docstring-parser==0.18.0
+ - exceptiongroup==1.3.2
+ - fastapi==0.150.0
+ + fastapi==0.165.0
+ - fsspec==2026.9.0
+ - graphviz==0.21
+ - greenlet==3.5.6
+ - griffe==2.4.1
+ - griffecli==2.4.1
+ - griffelib==2.4.1
+ - h2==4.4.1
+ - hpack==4.2.0
+ - httpcore==1.0.9
+ - httpx==0.29.0
+ - humanize==4.17.0
+ - hyperframe==6.1.0
+ - jinja2==3.1.6
+ - jinja2-humanize-extension==0.4.1
+ - jsonpatch==1.48
+ - jsonpointer==3.12
+ - mako==1.4.3
+ - markdown==3.11.4
+ - markdown-it-py==4.3.0
+ - markupsafe==3.0.4
+ - mdurl==0.1.2
+ - oauthlib==4.0.1
+ - orjson==3.13.0
+ - packaging==26.4
+ - pathspec==1.1.1
+ - pendulum==3.3.0
+ - pluggy==1.7.0
+ - prefect==3.9.5
+ - prometheus-client==0.26.0
+ - py-key-value-aio==0.5.0
+ - pycparser==3.12
+ - pydantic-extra-types==2.11.1
+ - pydantic-settings==2.16.3
+ - pydocket==0.33.0
+ - pygments==2.21.0
+ - python-dateutil==2.9.0.post0
+ - python-dotenv==1.2.4
+ - python-json-logger==4.2.0
+ - python-slugify==9.1.3
+ - pytz==2026.6
+ - pyyaml==6.0.4
+ - readchar==4.2.2
+ - redis==8.2.0
+ - regex==2026.11.25
+ - requests==2.34.2
+ - requests-oauthlib==2.0.0
+ - rfc3339-validator==0.1.4
+ - rich==15.0.0
+ - rich-rst==2.2.0
+ - ruamel-yaml==0.19.1
+ - semver==3.2.0
+ - shellingham==1.5.4
+ - six==1.17.0
+ - sniffio==1.3.1
+ - sqlalchemy==2.1.9
+ - text-unidecode==1.3
+ - toml==0.10.2
+ - typer==0.29.3
+ - tzdata==2026.6
+ - uncalled-for==0.6.2
+ - urllib3==2.8.0
+ - uvicorn==0.54.0
+ + uvicorn==0.55.0
+ - watchfiles==1.3.0
+ - websockets==17.4
+ - whenever==0.11.0
+== 2. fw 包装命令 → ~/.local/bin/fw
+== 3. 数据库：迁移 + 导入 + 对账
+{
+ "premises": 13,
+ "signal_events_added": 0
+}
+{
+ "checked": 9,
+ "issues": [],
+ "ok": true
+}
+== 4. systemd 服务 fw-daemon
+停用旧服务 fw-web
+Removed /etc/systemd/system/multi-user.target.wants/fw-web.service.
+停用旧服务 fw-prefect-worker
+Removed /etc/systemd/system/multi-user.target.wants/fw-prefect-worker.service.
+停用旧服务 fw-prefect-server
+Removed /etc/systemd/system/multi-user.target.wants/fw-prefect-server.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/fw-daemon.service → /etc/systemd/system/fw-daemon.service.
+{"ok":true,"pid":1666980,"daemon":true,"scheduler":true,"at":"2026-11-30T21:50:34+08:00"} 后台 ok
+● fw-daemon.service - fate-wheel 后台（单进程：APScheduler 调度 + 作业执行 + 控制台网页 127.0.0.1:8765）
+     Loaded: loaded (/etc/systemd/system/fw-daemon.service; enabled; vendor preset: enabled)
+     Active: active (running) since Mon 2026-11-30 21:50:32 CST; 1s ago
+   Main PID: 1666980 (python)
+      Tasks: 9 (limit: 9305)
+     Memory: 68.2M
+        CPU: 984ms
+     CGroup: /system.slice/fw-daemon.service
+             └─1666980 /home/fox/projects/fate-wheel/.venv/bin/python main.py daemon
+
+Nov 30 21:50:32 ARCERE systemd[1]: Started fate-wheel 后台（单进程：APScheduler 调度 + 作业执行 + 控制台网页 127.0.0.1:8765）.
+Nov 30 21:50:33 ARCERE python[1666980]: 2026-11-30 21:50:33.226 INFO  [MainThread] daemon - fw-daemon 已启动：pid 1666980，线程池 6，作业 7 个
+Nov 30 21:50:33 ARCERE python[1666980]: fate-wheel 后台已启动：控制台 http://localhost:8765/web/console.html（监听 127.0.0.1:8765）
+Nov 30 21:50:33 ARCERE python[1666980]: 2026-11-30 21:50:33.659 INFO  [MainThread] flows - 跳过 premarket 2026-11-30：window: 已过截止时间 11-30 10:00（计划 11-30 06:30）
+Nov 30 21:50:34 ARCERE python[1666980]: 2026-11-30 21:50:34.009 INFO  [MainThread] flows - 跳过 intraday 2026-11-30：window: 已过截止时间 11-30 15:05（计划 11-30 15:00）
+完成。状态：fw ctl status；控制台：fw view

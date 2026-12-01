@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """控制台数据：按页签组装，由后台 fw-daemon 的 GET /api/console/<页签> 在每次请求时调用（只读本地文件，不联网）。
 
-  portfolio   账户、行情快照、大盘脉搏、两仓、持仓（含日 K / 资料 / 公告 / 前提）、候选区
+  portfolio   账户、行情快照、大盘脉搏、两仓、持仓（含日 K / 资料 / 公告 / 前提）、候选区、当天个股建议与已读（fw.db advices + advice_reads）
   watch       自选股（快照行情 / 技术位 / 近 30 天公告 / 近 10 天自选信号）
   core        股市追踪的分区 / 目标价 / 建议、行业景气与政策：data/derived/core_auto.json + 最新一期政策信号报告
   logs        分析日志 data/report/yyyyMMdd.md（按时点分段）+ 提醒
@@ -491,7 +491,18 @@ def portfolio():
         "indices": snap.get("indices") or [], "connect_flow": snap.get("connect_flow"),
         "sector_flows": snap.get("sector_flows") or _sector_flows_fallback(),
         "stocks": stocks, "cands": load_cands(core, watch, klines), "pulse": pulse, "sleeves": load_sleeves(),
+        "advices": load_advices(),
     }
+
+
+def load_advices():
+    """当天个股可操作建议 + 已读（fw.advices）；出错不影响总览其他部分。"""
+    from fw import advices
+    try:
+        return advices.rows()
+    except Exception as e:  # noqa: BLE001
+        return {"date": datetime.date.today().isoformat(), "items": [], "unread": 0, "read": 0,
+                "error": f"读取个股建议失败：{type(e).__name__}: {e}"}
 
 
 def _sector_flows_fallback():

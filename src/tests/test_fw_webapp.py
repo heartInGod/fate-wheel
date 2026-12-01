@@ -184,6 +184,27 @@ class HttpGuardTest(unittest.TestCase):
                 self.assertEqual(self.req("GET", "/api/console/portfolio", headers={"If-None-Match": tag})[0], 200)
             self.assertEqual(self.req("GET", "/api/console/nope")[0], 404)
 
+    def test_advice_read_api(self):
+        from fw import advices
+        from fw import console as K
+        self.assertEqual(self.req("POST", "/api/advices/read", body={"code": "600410", "action": "buy"})[0], 403)   # 缺请求头
+        with mock.patch.object(advices, "set_read", return_value={"items": [], "unread": 0, "read": 1}) as sr:
+            code, body = self.req("POST", "/api/advices/read", headers={"X-FW-Console": "1"},
+                                  body={"code": "600410", "action": "buy", "read": True})
+            self.assertEqual((code, json.loads(body)["read"]), (200, 1))
+            self.assertEqual(sr.call_args.args, ("600410", "buy"))
+            self.assertEqual(sr.call_args.kwargs["read"], True)
+            self.req("POST", "/api/advices/read", headers={"X-FW-Console": "1"}, body={"code": "600410", "read": False})
+            self.assertEqual(sr.call_args.args, ("600410", None))
+            self.assertEqual(sr.call_args.kwargs["read"], False)
+        with mock.patch.object(advices, "set_read", side_effect=ValueError("动作只能是买入 / 卖出 / 做T")):
+            code, body = self.req("POST", "/api/advices/read", headers={"X-FW-Console": "1"}, body={"code": "600410", "action": "hold"})
+        self.assertEqual(code, 400)
+        self.assertIn("动作只能是", json.loads(body)["error"])
+        with mock.patch.object(advices, "rows", side_effect=RuntimeError("db")):        # 读失败不拖垮总览
+            r = K.load_advices()
+        self.assertEqual((r["items"], r["error"][:8]), ([], "读取个股建议失败"))
+
 
 if __name__ == "__main__":
     unittest.main()

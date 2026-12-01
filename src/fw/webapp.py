@@ -498,6 +498,17 @@ def create_app(daemon=None):
             return js(400, {"error": str(e)})
         return await call(lambda: cands.remove(b.get("codes") or b.get("code") or "", by="console"))
 
+    # 当天个股建议已读 / 未读（fw.advices）：持仓总览「今日个股建议」卡片；action 省略 = 这只股全部动作
+    @app.post("/api/advices/read")
+    async def api_advices_read(request: Request):
+        from fw import advices
+        try:
+            b = await body_of(request)
+        except ValueError as e:
+            return js(400, {"error": str(e)})
+        return await call(lambda: advices.set_read(b.get("code") or "", b.get("action") or None, read=b.get("read", True) is not False,
+                                                   trade_date=b.get("date") or None, by="console"))
+
     @app.get("/api/console/{name}")
     async def api_console(name: str, request: Request):
         from fw import console as K

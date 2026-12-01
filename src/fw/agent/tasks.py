@@ -7,6 +7,7 @@
   3. decision：模型看到草稿 + 校验结果 + 账户 / 两仓额度 / 附加信息，提交最终完整 decision（可修改），再校验落库。
      聚合阶段失败时用草稿（status=partial），不丢逐股结论。
 复盘 / 周报：单段决策（上下文见 fw.jobs.build_review_context）。
+通知：盘前 / 盘中只在有操作建议或信号变化时发；控制台已读的建议（同交易日同股同动作，fw.advices）不重复推送。
 """
 from __future__ import annotations
 
@@ -338,24 +339,37 @@ def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, 
 
     # ---- 通知：盘前 / 盘中只在有操作建议（buy / sell / t_pair 且 qty>0）或信号变化（大盘 + 持仓）时发
     nstatus = None
+    muted = []
     if decision is None:
         nstatus = OUT.alert(f"{R.TITLE.get(task, task)}无决策", error or "模型未给出合格决策", trade_date,
                             R.data_summary(ctx_doc), dedup_key=f"{did}-nodecision") if notify else "未发送（notify=False）"
     else:
-        actionable = [a for a in kept if a["action"] in R.ACTIONABLE and (a.get("qty") or 0) > 0]
+        # 已读（控制台持仓总览，同交易日同股同动作）的建议不再推送；推送前才读，分析期间新标的已读也生效
+        if task in STAGED:
+            with db.session() as conn:
+                read = records.advice_read_keys(conn, trade_date)
+        else:
+            read = set()
+
+        def is_read(a):
+            return (str(a.get("code")), a.get("action")) in read
+        live = [a for a in kept if a["action"] in R.ACTIONABLE and (a.get("qty") or 0) > 0]
+        actionable = [a for a in live if not is_read(a)]
+        muted = [a for a in live if is_read(a)]
         if task in STAGED:
             want = bool(actionable or sig_changes)
         else:
             want = (decision.get("notify") or {}).get("send", False)
         if notify and want:
-            text = R.notify_text(task, trade_date, slot, decision, acts, changes=sig_changes, late=late, degraded=degraded,
-                                 shadow=C.is_shadow())
+            text = R.notify_text(task, trade_date, slot, decision, [a for a in acts if not is_read(a)], changes=sig_changes,
+                                 late=late, degraded=degraded, shadow=C.is_shadow(), muted=len(muted))
             nstatus = OUT.notify("advice" if task in STAGED else "review", text, did, did)
             if nstatus.startswith(("sent", "shadow")):
                 with db.session() as conn:
-                    records.mark_advices_sent(conn, did)
+                    records.mark_advices_sent(conn, did, skip=read)
         else:
-            nstatus = ("未发送（无操作建议与信号变化）" if task in STAGED and not want
+            nstatus = ("未发送（建议均已读，无信号变化）" if task in STAGED and not want and muted
+                       else "未发送（无操作建议与信号变化）" if task in STAGED and not want
                        else "未发送（notify=False）" if not notify else "未发送（决策要求不发）")
     OUT.append_log(trade_date, R.log_section(task, trade_date, slot, decision,
                                              {"actions": acts, "error": error,
@@ -363,7 +377,7 @@ def decide(trade_date, task="premarket", slot=None, *, run_id=None, late=False, 
                                               "stance_updates": vr.stance_updates if vr else [],
                                               "dropped_updates": vr.dropped_updates if vr else []},
                                              late=late, degraded=degraded, llm=llm, notify_status=nstatus,
-                                             shadow=C.is_shadow(), signals_md=sig_md))
+                                             shadow=C.is_shadow(), signals_md=sig_md, muted=muted))
     return {"decision_id": did, "status": status, "actions": len(acts), "counts": vr.counts if vr else None, "notify": nstatus,
             "steps": tot["steps"], "error": error, "applied": applied, "stages": stages or None,
             "transcript": C.relpath(transcript_path(trade_date, run_id))}

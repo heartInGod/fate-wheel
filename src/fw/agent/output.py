@@ -2,6 +2,7 @@
 
 - 业务日志：live → data/report/yyyyMMdd.md；shadow → data/shadow/report/yyyyMMdd.md。
 - 通知：按 dedup_key（如 20261127-premarket）去重，重跑不会重复发；失败不重试，记录原因。
+  控制台已读的个股建议（同交易日同股同动作）由 fw.agent.tasks 在组正文前去掉，不重复推送。
   影子期只记录到 notifications（status=shadow），不真正发送。
 - 只发正文、不发文件（沿用 AGENTS.md 约定）。
 """

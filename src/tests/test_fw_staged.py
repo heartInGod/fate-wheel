@@ -226,6 +226,115 @@ class StagedDecideTest(TempEnv):
         self.assertEqual(res["status"], "partial")                                   # 聚合阶段失败 → 用草稿
         self.assertEqual(res["actions"], 2)
 
+    # ---- 已读建议（控制台持仓总览）不重复推送
+    def _buy_outputs(self):
+        buy = dict(V_("600410", "buy", qty=900, zone=[10.8, 11.0], sleeve="trade", tranche="e1",
+                      evidence=["sig.600410.trend_6m", "plan.600410.e1"]))
+        return [json.dumps({"type": "verdict", "verdicts": [V_("002558")]}), json.dumps({"type": "verdict", "verdicts": [buy]}),
+                json.dumps({"type": "decision", "decision": {"task": "premarket", "trade_date": self.td, "market_view": {"summary": "s"},
+                                                             "actions": [{k: v for k, v in V_("002558").items() if k != "analysis"},
+                                                                         {k: v for k, v in buy.items() if k != "analysis"}]}})]
+
+    def _decide_mocked(self):
+        from fw.agent import tasks
+        with mock.patch.object(tasks.OUT, "notify", return_value="shadow") as nt:
+            res = tasks.decide(self.td, "premarket", client=ReplayClient(self._buy_outputs()))
+        return res, nt
+
+    def _sent(self):
+        from fw.store import db
+        with db.session() as conn:
+            return {r["code"]: r["sent"] for r in db.rows(conn, "select code, sent from advices")}
+
+    def _mark(self, code, action, read=True):
+        from fw.store import db, records
+        with db.session() as conn:
+            records.set_advice_read(conn, self.td, code, action, read)
+
+    def test_unread_advice_notified(self):
+        self._cards(None)
+        res, nt = self._decide_mocked()
+        self.assertEqual(res["notify"], "shadow")
+        text = nt.call_args[0][1]
+        self.assertIn("华胜天成 600410", text)
+        self.assertNotIn("已读建议", text)
+        self.assertEqual(self._sent()["600410"], 1)
+
+    def test_read_advice_not_resent(self):
+        from fw.agent import output as OUT
+        self._cards(None)
+        self._mark("600410", "buy")
+        res, nt = self._decide_mocked()
+        nt.assert_not_called()
+        self.assertEqual(res["notify"], "未发送（建议均已读，无信号变化）")
+        self.assertEqual(self._sent()["600410"], 0)
+        log = open(OUT.report_path(self.td), encoding="utf-8").read()
+        self.assertIn("🟢买入 华胜天成 600410", log)                          # 日志仍写全部建议
+        self.assertIn("- 已读未重发：华胜天成600410 🟢买入", log)
+
+    def test_read_advice_dropped_but_signal_change_sent(self):
+        self._cards("方向 positive→negative")
+        self._mark("600410", "buy")
+        res, nt = self._decide_mocked()
+        self.assertEqual(res["notify"], "shadow")
+        text = nt.call_args[0][1]
+        self.assertNotIn("华胜天成", text)
+        self.assertIn("操作建议：无", text)
+        self.assertIn("· 另有 1 条已读建议未重复发送", text)
+        self.assertEqual(self._sent()["600410"], 0)
+
+    def test_other_action_read_does_not_mute(self):
+        self._cards(None)
+        self._mark("600410", "sell")                                          # 动作不同算新建议
+        res, nt = self._decide_mocked()
+        self.assertEqual(res["notify"], "shadow")
+        self.assertIn("华胜天成 600410", nt.call_args[0][1])
+
+    def test_advice_rows_and_set_read(self):
+        from fw import advices
+        from fw.store import db, records
+        self._cards(None)
+        self._decide_mocked()
+        with db.session() as conn:                                            # 盘中两个时点：一条买入、一条做T；外加被拒绝 / 复盘 / 持有 的不展示
+            conn.execute("update decisions set created_at='2026-11-27T09:02:00+08:00' where task='premarket'")
+            for slot, created, acts in (("10:00", "2026-11-27T10:02:00+08:00", [{"code": "600410", "name": "华胜天成", "action": "buy", "qty": 500,
+                                                                                  "zone": [10.5, 10.6]}]),
+                                        ("10:30", "2026-11-27T10:32:00+08:00", [{"code": "002558", "name": "巨人网络", "action": "t_pair", "qty": 200,
+                                                                                  "zone": [18.5, 18.6], "back_zone": [18.0, 18.1]},
+                                                                                 {"code": "002558", "name": "巨人网络", "action": "sell", "qty": 100,
+                                                                                  "validation": "rejected"},
+                                                                                 {"code": "002558", "name": "巨人网络", "action": "hold", "qty": 0}])):
+                did = records.save_decision(conn, task="intraday", trade_date=self.td, slot=slot, run_id="r", llm_call_id=None,
+                                            context_sha256="x", prompt_version="v1", payload={}, status="ok", advices=acts)
+                conn.execute("update decisions set created_at=? where id=?", (created, did))
+            records.save_decision(conn, task="review", trade_date=self.td, slot=None, run_id="r", llm_call_id=None, context_sha256="x",
+                                  prompt_version="v1", payload={}, status="ok", advices=[{"code": "600410", "action": "sell", "qty": 100}])
+        r = advices.rows(self.td)                                             # 同股同动作合并成最新一条，带当天次数
+        self.assertEqual([(x["code"], x["action"], x["label"], x["times"]) for x in r["items"]],
+                         [("002558", "t_pair", "盘中 10:30", 1), ("600410", "buy", "盘中 10:00", 2)])
+        self.assertEqual(r["items"][1]["first_at"], "2026-11-27T09:02:00+08:00")
+        self.assertEqual((r["unread"], r["read"]), (2, 0))
+        r = advices.set_read("600410", "buy", trade_date=self.td)            # 已读 → 排到未读后面
+        self.assertEqual([(x["code"], x["read"]) for x in r["items"]], [("002558", False), ("600410", True)])
+        with db.session() as conn:                                            # 已读之后才出的同股同动作建议自动已读；决策重跑不丢已读
+            records.save_decision(conn, task="intraday", trade_date=self.td, slot="11:00", run_id="r", llm_call_id=None,
+                                  context_sha256="x", prompt_version="v1", payload={}, status="ok",
+                                  advices=[{"code": "600410", "action": "buy", "qty": 300, "zone": [10.4, 10.5]}])
+        r = advices.rows(self.td)
+        self.assertEqual(r["unread"], 1)
+        it = next(x for x in r["items"] if x["code"] == "600410")
+        self.assertEqual((it["read"], it["label"], it["times"], it["qty"]), (True, "盘中 11:00", 3, 300))
+        r = advices.set_read("600410", "buy", read=False, trade_date=self.td)
+        self.assertEqual(r["read"], 0)
+        r = advices.set_read("002558", None, trade_date=self.td)              # 省略动作 = 这只股全部
+        self.assertEqual(r["read"], 1)
+        with self.assertRaises(ValueError):
+            advices.set_read("600410", "hold", trade_date=self.td)
+        with self.assertRaises(ValueError):
+            advices.set_read("600410", "t_pair", trade_date=self.td)          # 当天没有这只股的做T 建议
+        with self.assertRaises(ValueError):
+            advices.set_read("", "buy", trade_date=self.td)
+
 
 class LoopBranchTest(TempEnv):
     def test_analyze_and_terminal_restriction(self):
