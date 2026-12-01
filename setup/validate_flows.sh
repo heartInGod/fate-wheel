@@ -10,7 +10,7 @@ PY=.venv/bin/python
 LOG=cache/fw_test/flows.log
 mkdir -p cache/fw_test
 [ -f "$FW_SYSTEM_CONFIG" ] || cat > "$FW_SYSTEM_CONFIG" <<EOF
-{"mode": "shadow", "daily_dir": "cache/fw_test/daily", "shadow_dir": "cache/fw_test/shadow", "db_path": "cache/fw_test/fw.db"}
+{"mode": "shadow", "daily_dir": "cache/fw_test/daily", "shadow_dir": "cache/fw_test/shadow", "db_path": "cache/fw_test/fw.db", "log_dir": "cache/fw_test/logs"}
 EOF
 : > $LOG
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a $LOG; }

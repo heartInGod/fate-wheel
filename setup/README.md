@@ -8,11 +8,12 @@
 | 字段 | 取值 | 说明 |
 |---|---|---|
 | `mode` | `live`（当前）/ `shadow` | live：发通知、写 `data/report/`、调用 `fw thesis` 应用前提/定位更新、收盘跑 evaluate/calibrate/console、周报跑 core review。shadow：业务日志写 `data/shadow/`、通知只记库、不写任何线上文件（用于改造后的并行验证） |
-| `db_path` | `data/fw.db` | SQLite 主库：持仓、账户、成交、自选股的**唯一真源**（不再有 CSV 台账），另含决策、建议、运行记录（`job_runs` / `job_steps`）、命令队列等系统数据。迁移到新机器只需拷贝这个文件（建议先 `fw store backup` 取一致快照） |
+| `db_path` | `~/db/fate-wheel/fw.db` | SQLite 主库（与项目目录解耦，切分支 / 换 worktree 不影响）：持仓、账户、成交、自选股的**唯一真源**（不再有 CSV 台账），另含决策、建议、运行记录（`job_runs` / `job_steps`）、命令队列等系统数据。迁移到新机器只需拷贝这个文件（建议先 `fw store backup` 取一致快照） |
+| `log_dir` | `~/logs/fate-wheel` | 系统运行日志根目录，下面直接是 `<YYYY-MM-DD>/`（`ops.log`、`sched.log`、`llm/`、`research/`），保留 90 天（`FW_LOG_KEEP_DAYS`） |
 | `web` | `{"host": "127.0.0.1", "port": 8765}` | 控制台监听地址，只允许本机 |
 | `daemon` | `{"threads": 6, "lookback_hours": 24, "poll_seconds": 1.0}` | 后台线程池大小、启动补偿回看小时数、命令队列轮询间隔 |
 
-`mode` 等改动下次运行生效；`web` / `daemon` 改动需 `fw start` 重启后台。
+`mode` 等改动下次运行生效；`web` / `daemon` / `db_path` / `log_dir` 改动需 `fw start` 重启后台（换库位置要先停后台再搬文件，见 `setup/migrate_data_dirs.sh`）。
 
 ## 2. 安装
 
@@ -49,7 +50,7 @@ env 文件每次运行时重新读取，改完不用重启服务。每日 LLM �
 | 单步排障 | `fw step overnight\|archives\|main\|compute\|gate\|context\|research\|decide\|intraday\|review --date D` |
 | 台账（fw.db） | 记成交 `fw record-op 买入 600353 500 19.80 [--note 理由] [--force]`；持仓快照 `fw store holding set 600353 --shares 3000 --available 1500 --cost 19.8 --base-date 2026-11-30`（新建另加 `--name` `--market`）、清仓 `fw store holding rm 600353`、查看 `fw store holding list`；账户 `fw store account set 总资产 --cash 现金 --mv 市值`；手工候选名单（总是显示在控制台候选区）`fw cand add 603078 600667`、`fw cand rm 603078`、`fw cand list`，控制台「股市追踪」页上方也能直接加入 / 移出；`fw store status\|reconcile\|backup`；人看的 CSV 副本 `fw store export-csv` |
 | 持仓前提 | `fw thesis list\|check\|propose\|contract ...` |
-| 系统日志 | `fw logs tail 50`；调度说明 `logs/<日>/sched.log`；服务日志 `journalctl -u fw-daemon -n 100` |
+| 系统日志 | `fw logs tail 50`；调度说明 `~/logs/fate-wheel/<日>/sched.log`；服务日志 `journalctl -u fw-daemon -n 100` |
 | 前台排障 | `fw web`（就是后台本体，Ctrl+C 停止；不能与 systemd 的 fw-daemon 同时运行，端口冲突） |
 
 ### 控制台（后台内的网页服务）

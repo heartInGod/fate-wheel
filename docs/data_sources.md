@@ -10,14 +10,14 @@
 
 | 目录 | 文件 | 性质 |
 |---|---|---|
-| `data/fw.db` | SQLite：`holdings`、`account_snapshots`、`operations`、`watchlist` 等表 | 持仓 / 账户 / 成交 / 自选股台账的**唯一真源**（个人资产），另含决策、建议、运行记录；经 `fw.store.ledger` 读写 |
+| `~/db/fate-wheel/fw.db` | SQLite：`holdings`、`account_snapshots`、`operations`、`watchlist` 等表 | 持仓 / 账户 / 成交 / 自选股台账的**唯一真源**（个人资产），另含决策、建议、运行记录；经 `fw.store.ledger` 读写 |
 | `data/portfolio/` | `thesis.json`、`holding_horizon.json` | 持仓定位前提、执行计划 |
 | `data/config/` | `rules_params.json`、`risk_policy.json`、`policy_signals.json`、`core_sleeves.json` | 人维护的规则与策略配置 |
 | `data/derived/` | `rules_auto.json`、`core_auto.json` | 脚本生成的校准 / 复查产物 |
 | `data/watchlist/history/` | `<选股日>.json` | 周度选股历史（名单本身在 fw.db） |
 | `data/report/` | `YYYYMMDD.md`、`{core,eval,signals,calib,core_risk}/` | 业务结论日志（给人读，不入库） |
 
-台账不再用 CSV：2026-11-30 起最后一版 CSV 归档在 `data/backup/csv-final-20261130/`，系统不再读取；需要人看的表格用 `fw store export-csv` 导出只读副本。迁移到新机器只需拷贝 `data/fw.db`（先 `fw store backup` 取一致快照）。其余 JSON 文件统一通过 `datamul.py`（`src/fw/util/datamul.py`）的 `data_path(文件名)` 读写，读写路径自动一致；`cache/`、`profiles/` 等运行时产物仍在原处；业务日志在 `data/report/`，技术运行日志在 `logs/`；`announcements/`、`research/` 下的数据已归档到 `data/announcements/`、`data/research/`。可用 `fw datamul check` 校验归档完整性。
+台账不再用 CSV：2026-11-30 起最后一版 CSV 归档在 `data/backup/csv-final-20261130/`，系统不再读取；需要人看的表格用 `fw store export-csv` 导出只读副本。迁移到新机器只需拷贝 `~/db/fate-wheel/fw.db`（先 `fw store backup` 取一致快照）。其余 JSON 文件统一通过 `datamul.py`（`src/fw/util/datamul.py`）的 `data_path(文件名)` 读写，读写路径自动一致；`cache/`、`profiles/` 等运行时产物仍在原处；业务日志在 `data/report/`，技术运行日志在 `~/logs/fate-wheel/`（库与日志都与项目目录解耦）；`announcements/`、`research/` 下的数据已归档到 `data/announcements/`、`data/research/`。可用 `fw datamul check` 校验归档完整性。
 
 ## 接口一览
 
@@ -256,7 +256,7 @@ fw test                                   # 全部离线单元测试
 
 ## 系统运行日志（技术侧，排障用）
 
-业务日志（`data/report/YYYYMMDD.md`、`data/report/{core,eval,signals,calib}/`）记录分析结论给人读；系统运行日志独立放在 **`logs/YYYY-MM-DD/ops.log`**，记录每条命令的耗时、数据源阶段耗时、限流/熔断事件和异常堆栈，用于排查「某任务跑了很久/卡住/失败」。两者互不影响，业务日志不参与滚动清理。
+业务日志（`data/report/YYYYMMDD.md`、`data/report/{core,eval,signals,calib}/`）记录分析结论给人读；系统运行日志独立放在 **`~/logs/fate-wheel/YYYY-MM-DD/ops.log`**（`config/system.json` 的 `log_dir`），记录每条命令的耗时、数据源阶段耗时、限流/熔断事件和异常堆栈，用于排查「某任务跑了很久/卡住/失败」。两者互不影响，业务日志不参与滚动清理。
 
 - 每条 `main.py` 命令自动记 `BEGIN`（含参数）/ `END`（含退出码与耗时）；非正常退出记 ERROR + traceback。
 - `snapshot` 的每个数据源阶段（行情/公告/档案/商品/快讯等）耗时 ≥2 秒记一条 `STAGE`，失败记 WARN——可据此定位慢在哪个接口。

@@ -14,7 +14,7 @@
   fw ctl decisions [--date D]          当天决策与校验结果
   fw monitor once|status|eval|check    实时盯盘排障（采样一次 / 今日事件 / 事后评估 / 校验 config/monitor.json）
   fw step compute --date D             单步排障（overnight/archives/main/compute/gate/context/research/decide/intraday/review）
-  fw store status|holding|account|op|reconcile|import|export-csv|backup   台账在 data/fw.db（SQLite，唯一真源）
+  fw store status|holding|account|op|reconcile|import|export-csv|backup   台账在 ~/db/fate-wheel/fw.db（SQLite，唯一真源）
 
 台账录入：
   fw record-op 买入 600353 500 19.80   记一笔成交（写 fw.db）
@@ -68,7 +68,7 @@ FULL_ARGV = {FW_CLI, "fw.service"}   # 这些模块按第一个参数分派子�
 
 
 def show_logs(args):
-    """查询系统运行日志 logs/YYYY-MM-DD/ops.log（技术侧：耗时/阶段/异常）。"""
+    """查询系统运行日志 <log_dir>/YYYY-MM-DD/ops.log（技术侧：耗时/阶段/异常）。"""
     import glob
     from fw.util import logroll
     days, tail, i = 90, None, 0
@@ -86,7 +86,7 @@ def show_logs(args):
         i += 1
     files = sorted(f for f in glob.glob(os.path.join(logroll.SYS_LOGS, "*", "ops.log")) if os.path.isfile(f))[-days:]
     if not files:
-        print("暂无系统日志（logs/*/ops.log）。运行任意命令后自动生成。")
+        print(f"暂无系统日志（{logroll.SYS_LOGS}/*/ops.log）。运行任意命令后自动生成。")
         return 0
     if tail is not None:
         files = files[-1:]

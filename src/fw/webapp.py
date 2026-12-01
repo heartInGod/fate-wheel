@@ -14,7 +14,7 @@
   GET  /api/command?id=<号>       命令执行结果
 
 写操作必须带请求头 X-FW-Console: 1，且 Host 必须是本机（防跨站请求与 DNS 重绑定）。
-配置保存前的旧版本在 ~/.fate-wheel/backup/config/，每次修改写系统运行日志（logs/<日>/ops.log，logger=config）。
+配置保存前的旧版本在 ~/.fate-wheel/backup/config/，每次修改写系统运行日志（<log_dir>/<日>/ops.log，logger=config）。
 接口处理函数都是同步函数，在 Web 框架自己的线程池里执行，不占后台作业线程、不阻塞事件循环。
 （本模块不用 from __future__ import annotations：FastAPI 要在运行时解析 create_app 内导入的 Request 注解。）
 """

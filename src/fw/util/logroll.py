@@ -1,11 +1,11 @@
 """fate-wheel 系统运行日志（技术侧）：任务耗时、阶段计时、限流/熔断、异常堆栈。
 
 与业务日志隔离：业务结论日志在 data/report/（含 data/report/YYYYMMDD.md、
-data/report/{core,eval,signals,calib}/），本模块只写 logs/YYYY-MM-DD/，
+data/report/{core,eval,signals,calib}/），本模块只写 <log_dir>/YYYY-MM-DD/（config/system.json 的 log_dir，默认 ~/logs/fate-wheel），
 两者互不影响，业务日志不参与滚动清理。
 
 设计参考 equipoise/tools/logroll.py，按 fate-wheel 的目录约定调整：
-  * ROOT 来自 fw.common；
+  * 日志根目录来自 config/system.json 的 log_dir（与项目目录解耦）；
   * root logger 名为 "fw"（equipoise 为 "equipoise"）；
   * 保留天数环境变量 FW_LOG_KEEP_DAYS（默认 90）。
 
@@ -14,7 +14,7 @@ data/report/{core,eval,signals,calib}/），本模块只写 logs/YYYY-MM-DD/，
     log = logroll.logger("snapshot")          # log.info / warning / error(..., exc_info=True)
     with logroll.stage("snapshot", "fetch_quotes"):   # 阶段计时，结束自动记耗时
         ...
-    logroll.ops_start()                       # 开启 logs/<日期>/ops.log；所有 logger 同时写文件
+    logroll.ops_start()                       # 开启 <log_dir>/<日期>/ops.log；所有 logger 同时写文件
                                               # 并挂未捕获异常（主线程+子线程）hook 写 traceback
     logroll.ops_flush()                       # 进程退出前排空队列
     logroll.path("ops.log")                   # 今天的日志文件路径
@@ -33,9 +33,10 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from fw.common import ROOT
+from fw import common as C
 
-SYS_LOGS = Path(ROOT) / "logs"
+# 改 log_dir 需重启后台；测试直接替换本变量指向临时目录
+SYS_LOGS = Path(C.abspath(C.system_config()["log_dir"]))
 KEEP_DAYS = int(os.environ.get("FW_LOG_KEEP_DAYS", "90"))
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _lock = threading.Lock()
@@ -52,7 +53,7 @@ def today_str(t=None):
 
 
 def cleanup(keep=KEEP_DAYS, today=None):
-    """删除 logs/ 下早于「今天往前 keep-1 天」的日期目录，返回被删目录名。只动 YYYY-MM-DD 目录。"""
+    """删除 SYS_LOGS 下早于「今天往前 keep-1 天」的日期目录，返回被删目录名。只动 YYYY-MM-DD 目录。"""
     today = today or date.today()
     cutoff = (today - timedelta(days=keep - 1)).isoformat()
     removed = []
@@ -134,7 +135,7 @@ def logger(name):
 
 
 class _DailyFileHandler:
-    """logging handler：写 logs/<当天>/<name>，跨零点自动换目录。"""
+    """logging handler：写 <log_dir>/<当天>/<name>，跨零点自动换目录。"""
     def __new__(cls, name):
         import logging
 
@@ -165,7 +166,7 @@ class _DailyFileHandler:
 
 
 def ops_start(name="ops.log"):
-    """开启 logs/<日期>/<name>：之后所有 logger() 的日志同时写文件（队列后台线程，不阻塞主线程）。
+    """开启 <log_dir>/<日期>/<name>：之后所有 logger() 的日志同时写文件（队列后台线程，不阻塞主线程）。
     挂主线程与子线程的未捕获异常 hook，以 ERROR + traceback 写入。重复调用无副作用。
     只在命令执行入口（main.py）调用；纯工具/查询脚本只 print。
     """

@@ -7,7 +7,7 @@
   logs        分析日志 data/report/yyyyMMdd.md（按时点分段）+ 提醒
   operations  成交记录（fw.db operations 表）
 
-数据来源：data/fw.db（持仓、账户、成交、自选股）、data/portfolio/thesis.json、cache/snapshot_latest.json（盘中 / 盘前 flow 写入）、cache/kline/、
+数据来源：fw.db（db_path，持仓、账户、成交、自选股）、data/portfolio/thesis.json、cache/snapshot_latest.json（盘中 / 盘前 flow 写入）、cache/kline/、
 cache/watch_tech.json、cache/commodity.json、profiles/、data/announcements/、data/report/、data/derived/。
 页面打开后行情和日 K 由浏览器再从腾讯实时拉取。
 """

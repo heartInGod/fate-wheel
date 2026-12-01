@@ -1,4 +1,4 @@
-"""SQLite 连接与迁移（data/fw.db，WAL）。
+"""SQLite 连接与迁移（默认 ~/db/fate-wheel/fw.db，WAL）。
 
 - 路径：config/system.json 的 db_path，环境变量 FW_DB 可覆盖（测试用临时库）。
 - 迁移：src/fw/store/migrations/NNN_*.sql 按序执行，schema_migrations 记录已执行版本；

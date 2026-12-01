@@ -10,7 +10,7 @@ import json
 import os
 import tempfile
 
-# 项目根：src/fw/common.py 上溯三级。data/、logs/、cache/、config/ 都相对它
+# 项目根：src/fw/common.py 上溯三级。data/、cache/、config/ 都相对它；库与技术日志默认在家目录（见 db_path / log_dir）
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, "src")
 
@@ -29,7 +29,9 @@ SYSTEM_DEFAULTS = {
     "mode": "shadow",
     "shadow_dir": "data/shadow",
     "daily_dir": "data/daily",
-    "db_path": "data/fw.db",
+    # 数据层与项目解耦：库和技术日志默认放在家目录，切分支 / 换 worktree 不影响；相对路径仍相对 ROOT（影子 / 测试配置用）
+    "db_path": "~/db/fate-wheel/fw.db",
+    "log_dir": "~/logs/fate-wheel",
     "backup_keep_days": 30,
     "decide_not_before": "08:45",
     # 单进程后台 fw-daemon：线程池大小、启动补偿回看窗口（小时）、命令队列轮询间隔（秒）

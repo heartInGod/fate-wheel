@@ -5,7 +5,7 @@
   通过/裁剪即结束，拒绝则把原因作为观察返回（最多修改 max_revisions 次）。不传 tools 参数。
 
 上限：步数（每次模型调用一步，默认 20）、时长、累计 token、单次输入 token；连续 3 次格式不合格判失败。
-transcript 逐步写 logs/<日>/llm/<run_id>.json，可离线重放。
+transcript 逐步写 <log_dir>/<日>/llm/<run_id>.json，可离线重放。
 """
 from __future__ import annotations
 
