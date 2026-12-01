@@ -1,0 +1,440 @@
+
+## system
+mode	mode	"live"	
+shadow_dir	shadow_dir	"data/shadow"	
+daily_dir	daily_dir	"data/daily"	
+db_path	db_path	"data/fw.db"	
+backup_keep_days	backup_keep_days	30	
+decide_not_before	decide_not_before	"08:45"	
+web	web	{"host": "127.0.0.1", "port": 8765}	
+host	web.host	"127.0.0.1"	
+port	web.port	8765	
+daemon	daemon	dict	
+threads	daemon.threads	6	
+lookback_hours	daemon.lookback_hours	24	
+poll_seconds	daemon.poll_seconds	1.0	
+research	research	dict	
+enabled	research.enabled	true	
+max_questions	research.max_questions	5	
+mcode_bin	research.mcode_bin	"~/.minimax-code/bin/mcode"	
+timeout	research.timeout	"5m"	
+max_steps	research.max_steps	12	
+run_as_user	research.run_as_user	""	
+
+## llm
+default	default	dict	
+provider	default.provider	"anthropic"	
+base_url_env	default.base_url_env	"FW_LLM_BASE_URL"	
+model_env	default.model_env	"FW_LLM_MODEL"	
+api_key_env	default.api_key_env	"FW_LLM_API_KEY"	
+headers_env	default.headers_env	"FW_LLM_HEADERS"	
+anthropic_version	default.anthropic_version	"2023-06-01"	
+timeout_s	default.timeout_s	180	
+max_retries	default.max_retries	3	
+max_output_tokens	default.max_output_tokens	8000	
+prefill_json	default.prefill_json	false	
+prompt_cache	default.prompt_cache	true	
+temperature	default.temperature	0.2	
+fallback	fallback	dict	
+provider_env	fallback.provider_env	"FW_LLM_FALLBACK_PROVIDER"	
+tasks	tasks	dict	
+premarket	tasks.premarket	dict	
+model_ref	tasks.premarket.model_ref	"default"	
+max_seconds	tasks.premarket.max_seconds	900	
+verdict_batch	tasks.premarket.verdict_batch	1	
+verdict_concurrency	tasks.premarket.verdict_concurrency	4	
+verdict_max_steps	tasks.premarket.verdict_max_steps	8	
+verdict_max_seconds	tasks.premarket.verdict_max_seconds	400	
+decision_max_steps	tasks.premarket.decision_max_steps	8	
+analyze_max	tasks.premarket.analyze_max	8	
+intraday	tasks.intraday	dict	
+review	tasks.review	dict	
+weekly	tasks.weekly	dict	
+select_screen	tasks.select_screen	dict	
+select_verdict	tasks.select_verdict	dict	
+select_final	tasks.select_final	dict	
+budget	budget	dict	
+daily_usd	budget.daily_usd	null	
+per_call_input_tokens	budget.per_call_input_tokens	120000	
+per_decision_tokens	budget.per_decision_tokens	1200000	
+pricing_usd_per_mtok	pricing_usd_per_mtok	dict	
+input	pricing_usd_per_mtok.input	null	
+output	pricing_usd_per_mtok.output	null	
+cache_read	pricing_usd_per_mtok.cache_read	null	
+
+## notify
+channel	channel	"feishu"	
+wechat	wechat	dict	
+bridge_url	wechat.bridge_url	"http://127.0.0.1:8766/send"	
+token	wechat.token	""	
+feishu	feishu	dict	
+cli	feishu.cli	"lark-cli"	
+open_id	feishu.open_id	"ou_b081c4ff6027102e829035e66202ca57"	
+
+## guards
+version	version	1	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+_default	_default	dict	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+calendar	_default.calendar	"any_day"	
+trade_date	_default.trade_date	"run_day"	
+window	_default.window	{"deadline": "23:59"}	
+deadline	_default.window.deadline	"23:59"	
+dedup	_default.dedup	"none"	
+precondition	_default.precondition	[]	
+force	_default.force	["calendar", "window", "dedup"]	
+late_after_min	premarket.window.late_after_min	10	
+premarket_watchdog	premarket_watchdog	dict	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+late_after	intraday.window.late_after	"slot+2m"	
+close	close	dict	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+stock_selection	stock_selection	dict	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+base	stock_selection.window.base	"run_day"	
+maintenance	maintenance	dict	flow 守卫规则（watchlist_selection_design.md 第 8 节）。每个 flow 一张规则，
+
+## holidays
+closed	closed	[]	
+
+## monitor
+interval_s	interval_s	60	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+market_interval_s	market_interval_s	300	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+sample_windows	sample_windows	list	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+trigger_windows	trigger_windows	list	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+policy	policy	dict	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+min_gap_min	policy.min_gap_min	10	
+merge_before_min	policy.merge_before_min	5	
+max_per_day	policy.max_per_day	30	
+confirm	policy.confirm	2	
+cooldown_min	policy.cooldown_min	30	
+indices	indices	dict	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+rules	rules	dict	实时盯盘（docs/refactor/realtime_monitor_design.md）。fw-daemon 盘中每
+accumulation	rules.accumulation	dict	
+trigger	rules.accumulation.trigger	true	
+side	rules.accumulation.side	"buy"	
+scope	rules.accumulation.scope	"all"	
+window_min	rules.accumulation.window_min	15	
+min_yuan	rules.accumulation.min_yuan	5000000	
+float_frac	rules.accumulation.float_frac	0.0002	
+intensity	rules.accumulation.intensity	0.25	
+max_abs_ret_pct	rules.accumulation.max_abs_ret_pct	0.8	
+max_day_pct	rules.accumulation.max_day_pct	5.0	
+volume_ignition	rules.volume_ignition	dict	
+wvr	rules.volume_ignition.wvr	3.0	
+min_ret_pct	rules.volume_ignition.min_ret_pct	1.0	
+limit_gap_pct	rules.volume_ignition.limit_gap_pct	1.0	
+breakout	rules.breakout	dict	
+margin_pct	rules.breakout.margin_pct	0.2	
+support_rebound	rules.support_rebound	dict	
+near_above_pct	rules.support_rebound.near_above_pct	0.5	
+near_below_pct	rules.support_rebound.near_below_pct	2.0	
+rebound_pct	rules.support_rebound.rebound_pct	1.2	
+persistent_inflow	rules.persistent_inflow	dict	
+up_frac	rules.persistent_inflow.up_frac	0.7	
+breakdown	rules.breakdown	dict	
+distribution	rules.distribution	dict	
+plunge	rules.plunge	dict	
+min_drop_pct	rules.plunge.min_drop_pct	1.5	
+atr_k	rules.plunge.atr_k	0.6	
+drift	rules.drift	dict	
+held_pct	rules.drift.held_pct	2.5	
+watch_pct	rules.drift.watch_pct	3.5	
+limit_near	rules.limit_near	dict	
+gap_pct	rules.limit_near.gap_pct	1.5	
+index_speed	rules.index_speed	dict	
+pct	rules.index_speed.pct	{"sh000001": 0.35, "sz399006": 0.7}	
+index_drift	rules.index_drift	dict	
+market_flow_turn	rules.market_flow_turn	dict	
+delta_yi	rules.market_flow_turn.delta_yi	60	
+flip_min_yi	rules.market_flow_turn.flip_min_yi	30	
+breadth_shift	rules.breadth_shift	dict	
+up_ratio_pp	rules.breadth_shift.up_ratio_pp	15	
+
+## rules_params
+role_keywords	role_keywords	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+reduce	role_keywords.reduce	list	根据 holdings.csv「当前定位」里的关键词给标的分配角色（可多选）；含「不加」的标的不分配 add。
+t	role_keywords.t	["做T"]	根据 holdings.csv「当前定位」里的关键词给标的分配角色（可多选）；含「不加」的标的不分配 add。
+add	role_keywords.add	["加仓", "低吸", "逢低加", "定投加", "可加"]	根据 holdings.csv「当前定位」里的关键词给标的分配角色（可多选）；含「不加」的标的不分配 add。
+price_change_pct	dedup.price_change_pct	3.0	同一标的、同一方向（买/卖/中性）今天已有信号，且价格变化不到该比例，则视为重复（与交易仓 3% 目标价差一致，避免频繁
+min_amplitude_pct	t.min_amplitude_pct	3.0	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+high_pos	t.high_pos	0.8	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+low_rebound_pct	t.low_rebound_pct	1.5	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+low_pos	t.low_pos	0.4	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+qty_frac	t.qty_frac	0.33	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+pair_min_pct	t.pair_min_pct	1.5	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+pair_amp_frac	t.pair_amp_frac	0.5	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+pair_width_pct	t.pair_width_pct	0.5	做T：振幅≥min_amplitude_pct；高抛=现价处于日内区间上部(位置≥high_pos)；低吸=从日内低点回
+support_near_pct	add.support_near_pct	1.5	加仓：从日内低点回升≥rebound_pct，且满足其一：①现价距支撑(20/60日低点、MA60)≤support_n
+drop_trigger_pct	add.drop_trigger_pct	-3.0	加仓：从日内低点回升≥rebound_pct，且满足其一：①现价距支撑(20/60日低点、MA60)≤support_n
+cash_frac	add.cash_frac	0.03	加仓：从日内低点回升≥rebound_pct，且满足其一：①现价距支撑(20/60日低点、MA60)≤support_n
+max_amount	add.max_amount	10000	加仓：从日内低点回升≥rebound_pct，且满足其一：①现价距支撑(20/60日低点、MA60)≤support_n
+resist_near_pct	reduce.resist_near_pct	1.0	反弹减仓：从日内低点回升≥rebound_pct，且现价距上方最近压力位(MA5/MA10/MA20/昨收/昨高)≤re
+sell_frac	reduce.sell_frac	0.5	反弹减仓：从日内低点回升≥rebound_pct，且现价距上方最近压力位(MA5/MA10/MA20/昨收/昨高)≤re
+stop	stop	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+near_low_pct	stop.near_low_pct	1.0	止损：减仓类标的今天创20日新低且现价距日内低点≤near_low_pct；或跌破 codes 里配置的 stop_le
+limit_guard_pct	stop.limit_guard_pct	1.5	止损：减仓类标的今天创20日新低且现价距日内低点≤near_low_pct；或跌破 codes 里配置的 stop_le
+alert	alert	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+pct_abs	alert.pct_abs	7.0	异动：日内涨跌幅绝对值≥pct_abs；或距涨跌停≤limit_near_pct；或与上一时点快照相比变化≥move_1
+limit_near_pct	alert.limit_near_pct	0.5	异动：日内涨跌幅绝对值≥pct_abs；或距涨跌停≤limit_near_pct；或与上一时点快照相比变化≥move_1
+move_15m_pct	alert.move_15m_pct	3.0	异动：日内涨跌幅绝对值≥pct_abs；或距涨跌停≤limit_near_pct；或与上一时点快照相比变化≥move_1
+premium	premium	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+alert_pct	premium.alert_pct	5.0	ETF 溢价：溢价率≥alert_pct 发⚡溢价（不追、不定投）；溢价率>该标的 premium_max 时屏蔽加仓信
+default_max_pct	premium.default_max_pct	3.0	ETF 溢价：溢价率≥alert_pct 发⚡溢价（不追、不定投）；溢价率>该标的 premium_max 时屏蔽加仓信
+market_pulse	market_pulse	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+strong_ratio	market_pulse.strong_ratio	3.0	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+watch_ratio	market_pulse.watch_ratio	2.0	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+watch_rebound_pct	market_pulse.watch_rebound_pct	1.0	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+spike_vol_ratio	market_pulse.spike_vol_ratio	1.5	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+spike_ret_15m	market_pulse.spike_ret_15m	0.8	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+shares_strong_pct	market_pulse.shares_strong_pct	4.5	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+shares_watch_pct	market_pulse.shares_watch_pct	2.5	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+shares_watch_cum_pct	market_pulse.shares_watch_cum_pct	8.0	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+sell_types	market_pulse.sell_types	["stop", "reduce", "t_high"]	大盘资金脉搏（识别国家队护盘迹象），只作背景，不单独出信号。hs300_ratio=4 只沪深300ETF 同时刻累计量
+watch	watch	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+dip_rebound_pct	watch.dip_rebound_pct	1.5	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+dip_support_near_pct	watch.dip_support_near_pct	1.5	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+dip_min_pct	watch.dip_min_pct	-7.0	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+dip_max_pct	watch.dip_max_pct	3.0	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+break_min_pct	watch.break_min_pct	2.0	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+break_max_pct	watch.break_max_pct	7.0	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+break_vol_ratio	watch.break_vol_ratio	1.5	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+break_pos	watch.break_pos	0.7	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+max_per_slot	watch.max_per_slot	3	自选股（watchlist.csv，未持有）只找买点。低吸：从日内低点回升≥dip_rebound_pct，且现价距 M
+lot	lot	{"A": 100, "HK": 10}	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+A	lot.A	100	
+HK	lot.HK	10	
+codes	codes	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+00100	codes.00100	dict	按代码覆盖：roles 角色、stop_levels 跌破即止损、warn_levels 跌破即警戒、premium_m
+stop_levels	codes.00100.stop_levels	[155]	
+warn_levels	codes.00100.warn_levels	[165]	
+premium_max	codes.*.premium_max	3.0	
+group	codes.*.group	"半导体"	
+auto	auto	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+file	auto.file	"rules_auto.json"	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+max_stale_days	auto.max_stale_days	4	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+daily_change_pct	auto.daily_change_pct	30	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+min_samples	auto.min_samples	30	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+shrink_k	auto.shrink_k	20	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+regime_min_days	auto.regime_min_days	15	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+ref_amount	auto.ref_amount	10000	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+z	auto.z	1.0	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+bounds	auto.bounds	dict	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+t_amp_k	auto.bounds.t_amp_k	[0.6, 2.0]	
+t_reb_k	auto.bounds.t_reb_k	[0.2, 1.0]	
+t_pair_k	auto.bounds.t_pair_k	[0.2, 1.0]	
+t_high_pos	auto.bounds.t_high_pos	[0.6, 0.95]	
+t_low_pos	auto.bounds.t_low_pos	[0.2, 0.6]	
+add_reb_k	auto.bounds.add_reb_k	[0.2, 1.2]	
+add_sup_k	auto.bounds.add_sup_k	[0.2, 1.0]	
+add_drop_k	auto.bounds.add_drop_k	[0.5, 2.5]	
+red_reb_k	auto.bounds.red_reb_k	[0.2, 1.2]	
+red_res_k	auto.bounds.red_res_k	[0.1, 0.8]	
+wd_reb_k	auto.bounds.wd_reb_k	[0.2, 1.2]	
+wd_sup_k	auto.bounds.wd_sup_k	[0.2, 1.0]	
+wb_min_k	auto.bounds.wb_min_k	[0.3, 1.5]	
+wb_vol	auto.bounds.wb_vol	[1.0, 3.0]	
+wb_pos	auto.bounds.wb_pos	[0.5, 0.95]	
+sizing	auto.sizing	dict	动态阈值（见 auto_params.py / calibrate.py）：t/add/reduce/watch 段里的
+kelly_frac	auto.sizing.kelly_frac	0.25	
+max_trade_frac	auto.sizing.max_trade_frac	0.05	
+position_cap	auto.sizing.position_cap	0.2	
+cash_floor	auto.sizing.cash_floor	0	
+max_positions	auto.sizing.max_positions	8	
+min_position_yuan	auto.sizing.min_position_yuan	30000	
+dust_yuan	auto.sizing.dust_yuan	10000	
+min_ev_yuan	auto.sizing.min_ev_yuan	20	
+sleeves	sleeves	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+trade	sleeves.trade	dict	资金分两仓，长线仓 core : 短线仓 trade = 1 : 1（各 budget_frac × 总资产，2026-
+budget_frac	sleeves.trade.budget_frac	0.5	
+min_move_pct	sleeves.trade.min_move_pct	3.0	
+hold_days	sleeves.trade.hold_days	5	
+core	sleeves.core	dict	资金分两仓，长线仓 core : 短线仓 trade = 1 : 1（各 budget_frac × 总资产，2026-
+target_weight	sleeves.core.target_weight	0.1	
+screen	sleeves.core.screen	dict	
+min_cap_yi	sleeves.core.screen.min_cap_yi	150	
+roe_last_min	sleeves.core.screen.roe_last_min	12	
+roe_prev_min	sleeves.core.screen.roe_prev_min	10	
+roe_ytd_min	sleeves.core.screen.roe_ytd_min	10	
+pe_max	sleeves.core.screen.pe_max	50	
+debt_max	sleeves.core.screen.debt_max	70	
+min_orgs	sleeves.core.screen.min_orgs	3	
+valuation	sleeves.core.valuation	dict	
+pe_fair_min	sleeves.core.valuation.pe_fair_min	8	
+pe_fair_max	sleeves.core.valuation.pe_fair_max	40	
+buy_upside_pct	sleeves.core.valuation.buy_upside_pct	30	
+sell_all_ratio	sleeves.core.valuation.sell_all_ratio	1.15	
+eps_cut_pct	sleeves.core.valuation.eps_cut_pct	15	
+cap_by_aim_max	sleeves.core.valuation.cap_by_aim_max	true	
+deep_loss_pct	sleeves.core.valuation.deep_loss_pct	30	
+add_below_cost_pct	sleeves.core.valuation.add_below_cost_pct	8	
+sell_min_profit_pct	sleeves.core.valuation.sell_min_profit_pct	5	
+cost_includes_buy_fee	sleeves.core.valuation.cost_includes_buy_fee	true	
+etf	sleeves.core.etf	dict	
+hist_min_years	sleeves.core.etf.hist_min_years	5	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+pe_hist_years	sleeves.core.etf.pe_hist_years	10	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+pe_abs_max	sleeves.core.etf.pe_abs_max	150	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+bad_share_max	sleeves.core.etf.bad_share_max	20	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+earn_cagr_min	sleeves.core.etf.earn_cagr_min	0	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+earn_growth_cap	sleeves.core.etf.earn_growth_cap	25	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+cyc_cap_pct	sleeves.core.etf.cyc_cap_pct	20	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+min_scale_yi	sleeves.core.etf.min_scale_yi	20	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+min_amount_wan	sleeves.core.etf.min_amount_wan	3000	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+fee_max_pct	sleeves.core.etf.fee_max_pct	0.6	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+prem_max_pct	sleeves.core.etf.prem_max_pct	3	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+earn_drop_review_pct	sleeves.core.etf.earn_drop_review_pct	30	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+index_map	sleeves.core.etf.index_map	dict	ETF 长线评估（etf_value.py，指数估值法）。准入：估值历史 ≥ hist_min_years 年；近 pe
+index	sleeves.core.etf.index_map.*.index	"国证芯片(980017)"	
+source	sleeves.core.etf.index_map.*.source	"csindex"	
+code	sleeves.core.etf.index_map.*.code	"H30184"	
+note	sleeves.core.etf.index_map.*.note	"国证指数无公开 PE 历史，用中证全指半导体 H30184 代理"	
+close_symbol	sleeves.core.etf.index_map.*.close_symbol	".ndx"	
+industry	sleeves.core.industry	dict	
+min_members	sleeves.core.industry.min_members	5	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+hot_min_score	sleeves.core.industry.hot_min_score	70	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+cold_max_score	sleeves.core.industry.cold_max_score	30	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+cache_days	sleeves.core.industry.cache_days	1	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+base_year_min	sleeves.core.industry.base_year_min	2023	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+span_years	sleeves.core.industry.span_years	3	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+weights	sleeves.core.industry.weights	dict	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+rev_cagr3	sleeves.core.industry.weights.rev_cagr3	0.15	
+np_cagr3	sleeves.core.industry.weights.np_cagr3	0.25	
+ytd_np_yoy	sleeves.core.industry.weights.ytd_np_yoy	0.2	
+ret_1y	sleeves.core.industry.weights.ret_1y	0.2	
+flow20	sleeves.core.industry.weights.flow20	0.2	
+hot	sleeves.core.industry.hot	{"pe_max": 80, "pe_fair_max": 60}	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+cold	sleeves.core.industry.cold	{"buy_upside_pct": 40}	行业景气（industry_heat.py，东财二级行业）。5 项指标各取全行业百分位、按 weights 加权得景气分
+max_points	sleeves.core.industry.policy.max_points	10	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+stock_max_points	sleeves.core.industry.policy.stock_max_points	6	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+full_raw	sleeves.core.industry.policy.full_raw	3	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+min_weight	sleeves.core.industry.policy.min_weight	0.05	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+half_life_days	sleeves.core.industry.policy.half_life_days	dict	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+speech	sleeves.core.industry.policy.half_life_days.speech	5	
+presser	sleeves.core.industry.policy.half_life_days.presser	7	
+regulation	sleeves.core.industry.policy.half_life_days.regulation	15	
+document	sleeves.core.industry.policy.half_life_days.document	20	
+funding	sleeves.core.industry.policy.half_life_days.funding	30	
+etf_industry	sleeves.core.industry.policy.etf_industry	dict	政策加分（policy_signal.py）。事件库 file（policy_signals.json，人工/大模型按 
+eval	eval	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+flat_band_pct	eval.flat_band_pct	0.3	评估：flat_band_pct 内算持平；t_target_pct 为做T成功所需的反向波动（未带成对区间的旧信号用；
+t_target_pct	eval.t_target_pct	3.0	评估：flat_band_pct 内算持平；t_target_pct 为做T成功所需的反向波动（未带成对区间的旧信号用；
+horizons	eval.horizons	[1, 3, 5]	评估：flat_band_pct 内算持平；t_target_pct 为做T成功所需的反向波动（未带成对区间的旧信号用；
+lookback_days	eval.lookback_days	8	评估：flat_band_pct 内算持平；t_target_pct 为做T成功所需的反向波动（未带成对区间的旧信号用；
+summary_days	eval.summary_days	20	评估：flat_band_pct 内算持平；t_target_pct 为做T成功所需的反向波动（未带成对区间的旧信号用；
+market_regime	market_regime	dict	盘中信号的量化参数。signals_engine.py 按这里的阈值计算候选信号；改阈值前先看 data/report/
+ice_up_ratio	market_regime.ice_up_ratio	15.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+ice_ud_ratio	market_regime.ice_ud_ratio	0.8	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+weak_up_ratio	market_regime.weak_up_ratio	35.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+weak_ud_ratio	market_regime.weak_ud_ratio	1.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+strong_up_ratio	market_regime.strong_up_ratio	65.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+strong_pct_rank	market_regime.strong_pct_rank	60.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+low_pct_rank	market_regime.low_pct_rank	20.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+big_out_yi	market_regime.big_out_yi	-500.0	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+buy_types	market_regime.buy_types	list	大盘资金面宽度闸门（只作背景提醒，不改信号/阈值）。ice=上涨占比≤15%%且涨跌停比≤0.8，且(成交额分位≤20%
+
+## risk_policy
+scenarios	scenarios	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+bear	scenarios.bear	{"eps_factor": 0.8, "pe_factor": 0.8}	
+eps_factor	scenarios.bear.eps_factor	0.8	
+pe_factor	scenarios.bear.pe_factor	0.8	
+bull	scenarios.bull	{"eps_factor": 1.1, "pe_factor": 1.1}	
+limits	limits	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+single_loss_frac	limits.single_loss_frac	0.03	
+portfolio_loss_frac	limits.portfolio_loss_frac	0.15	
+group_weight_frac	limits.group_weight_frac	0.35	
+cash_floor_frac	limits.cash_floor_frac	0.05	
+drawdown	drawdown	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+watch_frac	drawdown.watch_frac	0.08	
+reduce_frac	drawdown.reduce_frac	0.12	
+exit_frac	drawdown.exit_frac	0.18	
+recovery_frac	drawdown.recovery_frac	0.04	
+stress	stress	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+market_down_frac	stress.market_down_frac	0.3	
+group_down_frac	stress.group_down_frac	0.4	
+etf_proxies	etf_proxies	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+quality	etf_proxies.*.quality	"index_proxy"	
+factor	etf_proxies.*.factor	"海外成长"	
+factor_rules	factor_rules	{"电子产业链": ["半导体", "电子", "PCB"]}	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+experiments	experiments	dict	B/C 新数值均为隔离对照假设，未经实验与明确启用不改变买卖建议。A 的逻辑退出由逐股契约决定，不使用本文件的默认比例。
+trend	experiments.trend	dict	
+ma_days	experiments.trend.ma_days	60	
+confirm_days	experiments.trend.confirm_days	3	
+exit_fraction	experiments.trend.exit_fraction	0.5	
+recover_days	experiments.trend.recover_days	3	
+profit	experiments.profit	dict	
+activate_gain_frac	experiments.profit.activate_gain_frac	0.3	
+trailing_drop_frac	experiments.profit.trailing_drop_frac	0.15	
+time	experiments.time	dict	
+review_days	experiments.time.review_days	120	
+min_return_frac	experiments.time.min_return_frac	0.05	
+min_observation_days	experiments.min_observation_days	252	
+slippage_bps	experiments.slippage_bps	10	
+
+## policy_signals
+events	events	list	政策事件库（policy_signal.py 读取）。按 data/research/policy/PROMPT.md 
+id	events.[].id	"20261103_ndrc_新动能"	
+date	events.[].date	"2026-11-03"	
+type	events.[].type	"presser"	
+title	events.[].title	"发改委奋进“十五五”系列发布会①：培育壮大新动能"	
+url	events.[].url	"https://www.ndrc.gov.cn/xwdt/wszb/swwfbhpyzdxdn/"	
+local	events.[].local	"data/research/policy/20261103_新动能.txt"	
+industries	events.[].industries	dict	
+s	events.[].industries.*.s	3	
+why	events.[].industries.*.why	"六大支柱之首；前三季度集成电路产量+23.3%；超常规攻关、首台套"	
+stocks	events.[].stocks	dict	
+
+## core_sleeves
+asof	asof	"20261130"	
+sleeve	sleeves.*.sleeve	"core"	
+name	sleeves.*.name	"纳斯达克100ETF"	
+value	sleeves.*.value	34680	
+
+## universe
+exclude_st	screen.exclude_st	true	
+exclude_bj	screen.exclude_bj	true	
+min_listing_days	screen.min_listing_days	60	
+min_total_mv_yi	screen.min_total_mv_yi	30	
+max_return_20d_pct	screen.max_return_20d_pct	50	
+require_trading	screen.require_trading	true	
+themes	themes	dict	周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数
+only_themed	themes.only_themed	true	
+min_np_yoy	themes.quality.min_np_yoy	-20	
+min_rev_yoy	themes.quality.min_rev_yoy	-15	
+strong_sector	themes.strong_sector	dict	
+top_n	themes.strong_sector.top_n	12	
+max_return_20d	themes.strong_sector.max_return_20d	25	
+oversold	themes.oversold	dict	
+max_drop_120d	themes.oversold.max_drop_120d	-30	
+max_range_pos	themes.oversold.max_range_pos	35	
+min_return_5d	themes.oversold.min_return_5d	-3	
+sentiment	themes.sentiment	dict	
+min_vol_5_60	themes.sentiment.min_vol_5_60	1.8	
+max_return_120d	themes.sentiment.max_return_120d	40	
+min_pts	themes.policy.min_pts	0.3	
+max_age_days	themes.policy.max_age_days	60	
+pools	pools	dict	周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数
+concepts	pools.concepts	[]	
+selection	selection	dict	周度选股的候选池配置（watchlist_selection_design.md 第 4.1 节）。screen 只做数
+watch_size	selection.watch_size	20	
+sleeve_slots	selection.sleeve_slots	{"core": 10, "trade": 10}	
+min_per_sleeve	selection.min_per_sleeve	5	
+min_per_theme	selection.min_per_theme	2	
+screen_batch	selection.screen_batch	150	
+max_drill	selection.max_drill	120	
+llm_concurrency	selection.llm_concurrency	4	
+kline_count	selection.kline_count	130	
+
+## sector_groups
+groups	groups	list	分行业资金变化的关注分组（fw/sources/sector_flow.py）。口径是新浪板块资金（48 个行业 + 概
+
+## registry
+signals	signals	list	信号注册表（docs/refactor/staged_signals_design.md 第 2 节、watchlist
+lens	signals.[].lens	"指数两月走势"	
+sources	signals.[].sources	["market/index_window.json"]	
+cadence	signals.[].cadence	["premarket", "intraday"]	
+analyzer	signals.[].analyzer	"prompts/analyzers/index_trend_2m.v1.md"	
+compression	signals.[].compression	dict	
+hash_fields	signals.[].compression.hash_fields	["trend", "above_ma20", "above_ma60"]	
+numeric_delta	signals.[].compression.numeric_delta	{"chg_5d_pct": 2.0}	
+chg_5d_pct	signals.[].compression.numeric_delta.chg_5d_pct	2.0	
+brief_strength	signals.[].compression.brief_strength	0.35	
+always_full	signals.[].always_full	false	
+up_ratio_pct	signals.[].compression.numeric_delta.up_ratio_pct	10.0	
+main_net_yi	signals.[].compression.numeric_delta.main_net_yi	"sign"	
+
+TOTAL 412

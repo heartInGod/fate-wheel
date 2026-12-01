@@ -1007,6 +1007,10 @@ CREATE TABLE notifications (
   id INTEGER PRIMARY KEY, channel TEXT, kind TEXT,          -- advice/system/review
   decision_id TEXT, body_sha256 TEXT, status TEXT, error TEXT, sent_at TEXT
 );
+-- 控制台已读（005_advice_reads.sql）：同交易日同股同动作的建议已读后不再推送、总览直接归入已读
+CREATE TABLE advice_reads (
+  trade_date TEXT, code TEXT, action TEXT, read_at TEXT, by TEXT, PRIMARY KEY (trade_date, code, action)
+);
 ```
 
 ### 7.3 留在文件里的数据

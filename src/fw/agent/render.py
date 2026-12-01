@@ -47,8 +47,9 @@ def action_line(a, fee_hint=True, reason_max=None) -> str:
 NOTIFY_CHANGES_MAX = 8
 
 
-def notify_text(task, trade_date, slot, decision, actions, *, changes=(), late=False, degraded=(), shadow=False) -> str:
-    """飞书正文只放精简结论：一句话判断 + 信号变化 + 操作建议（完整分析与全部信号见业务日志）。"""
+def notify_text(task, trade_date, slot, decision, actions, *, changes=(), late=False, degraded=(), shadow=False, muted=0) -> str:
+    """飞书正文只放精简结论：一句话判断 + 信号变化 + 操作建议（完整分析与全部信号见业务日志）。
+    actions 应已去掉控制台标为已读的建议；muted = 去掉的条数（只提示数量）。"""
     head = f"【{TITLE.get(task, task)} {trade_date[5:]}{' ' + slot if slot and task == 'intraday' else ''}】"
     if late:
         head += "（延迟）"
@@ -67,6 +68,8 @@ def notify_text(task, trade_date, slot, decision, actions, *, changes=(), late=F
     if acts or task in ("premarket", "intraday"):
         lines.append("操作建议：" if acts else "操作建议：无")
         lines += ["· " + action_line(a, reason_max=60) for a in acts]
+    if muted:
+        lines.append(f"· 另有 {muted} 条已读建议未重复发送")
     if degraded:
         lines.append("数据降级：" + _cut("、".join(degraded), 80))
     lines.append("仅供参考，不构成投资建议")
@@ -74,7 +77,7 @@ def notify_text(task, trade_date, slot, decision, actions, *, changes=(), late=F
 
 
 def log_section(task, trade_date, slot, decision, result, *, late=False, degraded=(), llm=None, notify_status=None,
-                shadow=False, signals_md=()) -> str:
+                shadow=False, signals_md=(), muted=()) -> str:
     hm = C.now().strftime("%H:%M")
     name = {"premarket": "盘前分析", "intraday": "盘中分析", "review": "收盘复盘", "weekly": "周报"}.get(task, task)
     L = [f"\n## {slot or hm} {name}（新系统{'·影子' if shadow else ''}{'·延迟' if late else ''}）", ""]
@@ -116,6 +119,9 @@ def log_section(task, trade_date, slot, decision, result, *, late=False, degrade
                  f"校验修改 {llm.get('revisions')}；token 入 {llm.get('input_tokens')} 出 {llm.get('output_tokens')}；耗时 {round((llm.get('latency_ms') or 0) / 1000)}s")
     if notify_status:
         L.append(f"- 通知：{notify_status}")
+    if muted:
+        L.append("- 已读未重发：" + "、".join(f"{a.get('name') or ''}{a.get('code')} {ICON.get(a['action'], a['action'])}"
+                                              for a in muted))
     return "\n".join(L) + "\n"
 
 

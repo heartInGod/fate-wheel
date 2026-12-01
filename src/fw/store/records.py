@@ -42,8 +42,40 @@ def save_decision(conn, *, task, trade_date, slot, run_id, llm_call_id, context_
     return did
 
 
-def mark_advices_sent(conn, decision_id_: str):
-    conn.execute("UPDATE advices SET sent=1 WHERE decision_id=? AND validation!='rejected'", (decision_id_,))
+def mark_advices_sent(conn, decision_id_: str, skip=()):
+    """把该决策推送出去的建议标 sent=1；skip 里的 (code, action)（已读、未随通知发送）不标。"""
+    skip = {(str(c), a) for c, a in skip}
+    for r in db.rows(conn, "SELECT id, code, action FROM advices WHERE decision_id=? AND validation!='rejected'", (decision_id_,)):
+        if (str(r["code"]), r["action"]) not in skip:
+            conn.execute("UPDATE advices SET sent=1 WHERE id=?", (r["id"],))
+
+
+ADVICE_ACTIONABLE = ("buy", "sell", "t_pair")
+
+
+def today_advices(conn, trade_date: str) -> list[dict]:
+    """当天盘前 / 盘中的可操作个股建议（买入 / 卖出 / 做T，qty>0，未被拒绝），带决策的 task / slot / created_at。"""
+    out = db.rows(conn, "SELECT a.*, d.task, d.slot, d.created_at FROM advices a JOIN decisions d ON d.id=a.decision_id "
+                        "WHERE d.trade_date=? AND d.task IN ('premarket','intraday') AND a.validation!='rejected' "
+                        "AND a.action IN ('buy','sell','t_pair') AND COALESCE(a.qty,0)>0", (trade_date,))
+    for a in out:
+        for k in ("evidence", "flags"):
+            a[k] = json.loads(a[k]) if a.get(k) else []
+    return out
+
+
+def advice_read_keys(conn, trade_date: str) -> set[tuple[str, str]]:
+    """当天已读的 {(code, action)}。"""
+    return {(str(r["code"]), r["action"]) for r in
+            db.rows(conn, "SELECT code, action FROM advice_reads WHERE trade_date=?", (trade_date,))}
+
+
+def set_advice_read(conn, trade_date: str, code: str, action: str, read: bool = True, by: str = "console"):
+    if read:
+        conn.execute("INSERT INTO advice_reads(trade_date, code, action, read_at, by) VALUES (?,?,?,?,?) "
+                     "ON CONFLICT(trade_date, code, action) DO NOTHING", (trade_date, str(code), action, C.iso(), by))
+    else:
+        conn.execute("DELETE FROM advice_reads WHERE trade_date=? AND code=? AND action=?", (trade_date, str(code), action))
 
 
 def decisions_on(conn, trade_date: str, task: str | None = None) -> list[dict]:

@@ -289,6 +289,50 @@ function pulseCard(){
     ${news?`<div class="small muted" style="margin:8px 0 4px">政策 / 国家队快讯</div><ul class="list">${news}</ul>`:''}</div>`;
 }
 
+/* 今日个股建议（/api/console/portfolio 的 advices；后端已按 未读在前、各自时间倒序 排好，同股同动作只留最新一条）。
+   已读按 交易日+股票+动作 记：同股同动作当天之后的建议自动归入已读，也不再推送飞书。 */
+const ADV_ACT={buy:['🟢买入','new'],sell:['🔴卖出','ok'],t_pair:['🔄做T','warn']};
+function advZone(z){return z&&z.length?`${fx(Math.min(...z),3).replace(/\.?0+$/,'')}~${fx(Math.max(...z),3).replace(/\.?0+$/,'')}`:'-'}
+function advItem(a,firstOfStock,multi){
+  const [an,ac]=ADV_ACT[a.action]||[a.action,''];
+  let what='';
+  if(a.action==='t_pair'){const zl=a.zone||[],bl=a.back_zone||[],hi=zl.length&&bl.length&&Math.min(...zl)>Math.max(...bl);
+    what=`${hi?'高抛':'低吸'} ${advZone(zl)} → ${hi?'回补':'卖回'} ${advZone(bl)}`}
+  else{what=advZone(a.zone);const mid=a.zone&&a.zone.length?(a.zone[0]+a.zone[1])/2:null;if(isNum(mid)&&isNum(a.qty))what+=` <span class="muted">约 ${Math.round(mid*a.qty).toLocaleString('zh-CN')} 元</span>`}
+  const btn=a.read?`<button class="btn small" data-adv-unread="${esc(a.code)}" data-act="${esc(a.action)}" title="撤回已读：之后的同股同动作建议恢复推送">标为未读</button>`
+    :`<button class="btn small" data-adv-read="${esc(a.code)}" data-act="${esc(a.action)}" title="标为已读：今天之后的同股同动作建议不再推送飞书">已读</button>`+
+     (firstOfStock&&multi?` <button class="btn small" data-adv-read-all="${esc(a.code)}" title="这只股今天的全部建议标为已读">本股全部已读</button>`:'');
+  return `<div class="adv-it ${a.read?'read':''}">
+    <span class="adv-t num">${esc(a.label)}<span class="small muted"> ${esc((a.at||'').slice(11,16))}</span></span>
+    <span class="adv-m"><span class="tag ${ac}">${esc(an)}</span><a href="#track/${esc(a.code)}"><b>${esc(a.name||a.code)}</b></a><span class="code">${esc(a.code)}</span>
+      <span class="num">${what}</span> <span class="num">${isNum(a.qty)?a.qty+' 股':''}</span>
+      ${a.validation==='clipped'&&a.validation_note?`<span class="tag warn" title="${esc(a.validation_note)}">裁剪</span>`:''}
+      ${(a.flags||[]).includes('risk_over_budget')?'<span class="tag warn">组合风险超预算</span>':''}
+      <span class="tag ${a.sent?'etf':''}">${a.sent?'已推送':'未推送'}</span>
+      ${a.times>1?`<span class="tag" title="今天 ${esc((a.first_at||'').slice(11,16))} 起共出现 ${a.times} 次，这里只显示最新一条">今天 ${a.times} 次</span>`:''}
+      <div class="small muted adv-r pop" data-full="${esc(a.reason)}" title="点击查看全文">${esc(a.reason)}</div></span>
+    <span class="adv-b">${btn}</span></div>`}
+function adviceCard(){
+  const A=D.advices||{items:[]},items=A.items||[];
+  const unread=items.filter(a=>!a.read),read=items.filter(a=>a.read);
+  const cnt={};unread.forEach(a=>cnt[a.code]=(cnt[a.code]||0)+1);
+  const seen=new Set();
+  const uHtml=unread.map(a=>{const f=!seen.has(a.code);seen.add(a.code);return advItem(a,f,cnt[a.code]>1)}).join('');
+  const rHtml=read.map(a=>advItem(a,false,false)).join('');
+  const body=A.error?`<div class="errs">${esc(A.error)}</div>`:!items.length?'<div class="empty">今天还没有个股操作建议</div>':
+    (uHtml||'<div class="empty small">没有未读建议</div>')+
+    (read.length?`<details class="adv-read" ${S.advReadOpen?'open':''}><summary>已读 ${read.length} 条</summary>${rHtml}</details>`:'');
+  return `<div class="card section adv-card"><h3>今日个股建议 <span class="hint">${esc(A.date||'')} · 买入 / 卖出 / 做T · 未读 ${unread.length} / 已读 ${read.length} · 已读后今天同股同动作的建议不再推送飞书</span></h3>${body}</div>`}
+async function advWrite(body){
+  try{await apiWrite('/api/advices/read',body);await fetchSections(['portfolio']);applyPortfolio();render(true)}
+  catch(e){alert('操作失败：'+e.message)}}
+function bindAdvice(){
+  const det=document.querySelector('details.adv-read');if(det)det.ontoggle=()=>{S.advReadOpen=det.open};
+  document.querySelectorAll('[data-adv-read]').forEach(b=>b.onclick=e=>{e.stopPropagation();b.disabled=true;advWrite({code:b.dataset.advRead,action:b.dataset.act,read:true})});
+  document.querySelectorAll('[data-adv-unread]').forEach(b=>b.onclick=e=>{e.stopPropagation();b.disabled=true;advWrite({code:b.dataset.advUnread,action:b.dataset.act,read:false})});
+  document.querySelectorAll('[data-adv-read-all]').forEach(b=>b.onclick=e=>{e.stopPropagation();b.disabled=true;advWrite({code:b.dataset.advReadAll,read:true})});
+  bindPop()}
+
 function overview(){
   const T=totals(),A=D.account;
   const rows=stocks.map(s=>{const q=quoteOf(s);return {s,q,mv:q.mvCny,pct:q.pct,day:q.dayPnl,pnl:q.pnl,pnlPct:q.pnlPct,w:q.mvCny/T.total*100,
@@ -319,6 +363,7 @@ function overview(){
       <div class="sl-f small">${budget!=null?`<span class="muted">额度 ${yuan(budget)} · 已用 ${fx(used,0)}%</span><span class="${room<0?'warn-t':''}">${room<0?'超出 '+yuan(-room)+'，只卖不买':'剩余 '+yuan(room)}</span>`:'<span class="muted">额度未配置（rules_params.json sleeves）</span>'}</div>
       <div class="sl-f small"><span>今日 <span class="num ${cls(g.day)}">${sign(g.day)}${yuan(g.day)}</span></span><span>浮动盈亏 <span class="num ${cls(g.pnl)}">${sign(g.pnl)}${yuan(g.pnl)}</span> <span class="${cls(g.pnl)}">${pct(g.pnl/(g.mv-g.pnl)*100)}</span></span></div></div>`};
   h+=`<div class="grid sleeves section">${sleeveCard('core')}${sleeveCard('trade')}</div>`;
+  h+=adviceCard();
   h+=`<div class="card section" style="padding:0"><div style="padding:16px 18px 4px"><h3>持仓明细 <span class="hint">点击行查看个股详情；市值与盈亏已按汇率折算为人民币${S.hf!=='all'?' · 上方汇总仍按全部持仓':''}</span></h3>${grpBar(S.hf,'hf')}</div>
   <div class="tbl-wrap"><table class="hold"><thead><tr>
     ${th('name','名称',1)}<th>现价</th>${th('pct','涨跌幅')}${th('day','今日盈亏')}<th>持仓 / 可用</th><th>成本</th>
@@ -362,6 +407,7 @@ function overview(){
   document.querySelectorAll('th[data-sort]').forEach(el=>el.onclick=()=>{const k=el.dataset.sort;S.sort=S.sort.k===k?{k,asc:!S.sort.asc}:{k,asc:k==='name'};render(true)});
   document.querySelectorAll('[data-hf]').forEach(el=>el.onclick=e=>{e.stopPropagation();S.hf=el.dataset.hf;render(true)});
   document.querySelectorAll('tr[data-code]').forEach(el=>el.onclick=()=>{location.hash='#track/'+el.dataset.code});
+  bindAdvice();
 }
 
 /* ---------- K line chart ---------- */
