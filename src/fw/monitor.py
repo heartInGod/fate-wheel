@@ -608,6 +608,7 @@ def load_day(trade_date: str) -> dict:
         e["metrics"] = json.loads(e["metrics"]) if e.get("metrics") else {}
         e["trigger"] = bool(e["trigger"])
         e["held"] = None if e.get("held") is None else bool(e["held"])
+        e["label"] = LABELS.get(e["rule"], e["rule"])   # 库里不存 label，按规则补回（should_fire / 盘中上下文要用）
     info.update(secs=universe(trade_date), samples=read_samples(trade_date), events=evs,
                 signal_runs=sum(1 for r in runs if r["trigger"] == "signal"),
                 last_analysis_at=dt.datetime.fromisoformat(runs[-1]["started_at"]) if runs else None)

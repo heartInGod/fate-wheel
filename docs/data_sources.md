@@ -100,7 +100,7 @@
 
 ## 控制台（web/console.html，接口见 web/README.md）
 
-- 数据：经后台 fw-daemon 内的网页服务（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读 `data/fw.db`、`data/portfolio/thesis.json`、`cache/snapshot_latest.json`（盘前 / 盘中作业写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
+- 数据：经后台 fw-daemon 内的网页服务（http://127.0.0.1:8765，只监听本机）的 `GET /api/console/<portfolio|watch|core|logs|operations>` 按页签读取。后端 `src/fw/console.py` 每次请求现读业务库（`db_path`，默认 `~/db/fate-wheel/fw.db`）、`data/portfolio/thesis.json`、`cache/snapshot_latest.json`（盘前 / 盘中作业写入）、`cache/kline/`、`data/report/`、`data/derived/` 等本地文件，不联网；响应带 ETag，页面切换页签与每分钟按需更新。不再生成静态数据文件。
 - 页面：持仓总览 / 股市追踪（持仓 + 自选总表，右侧抽屉看个股日K、技术位、资金流、公告、资料；近期动态；行业景气与政策）/ 分析日志 / 操作日志 / 服务运维（调度与运行步骤、手动触发、暂停 / 恢复定时）/ 系统配置（编辑配置）；后两页需后台在运行，见 `setup/README.md`。浏览器联网时每 30 秒从腾讯行情刷新实时价。
 - 实际成交记录在 fw.db 的 `operations` 表（日期、时间、买/卖、名称、代码、数量、价格、备注）。用 `fw record-op 买入 600353 500 19.80 --note 理由` 录入；卖出默认校验可卖数量，补录已发生、但持仓快照还没更新的真实成交加 `--force`。流水只增不改，录错了用一笔反向记录冲销并在备注说明。
 
